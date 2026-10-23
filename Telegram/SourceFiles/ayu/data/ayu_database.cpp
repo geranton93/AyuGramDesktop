@@ -411,6 +411,19 @@ bool hasRevisions(ID accountId, ID userId, ID dialogId, ID messageId) {
 	}
 }
 
+void removeEditedMessage(ID fakeId) {
+	const std::lock_guard<std::mutex> lock(DatabaseMutex);
+	try {
+		storage.remove_all<EditedMessage>(
+			where(column<EditedMessage>(&EditedMessage::fakeId) == fakeId)
+		);
+		archivedRowCount<EditedMessage>().reset();
+	} catch (std::exception &ex) {
+		archivedRowCount<EditedMessage>().reset();
+		LOG(("Failed to remove edited message: %1").arg(ex.what()));
+	}
+}
+
 void addDeletedMessage(const DeletedMessage &message) {
 	addDeletedMessages(std::span(&message, 1));
 }

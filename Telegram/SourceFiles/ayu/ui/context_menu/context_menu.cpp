@@ -174,7 +174,7 @@ void AddAyuGramActions(PeerData *peerData,
 						if (const auto window = sessionController->session().tryResolveWindow()) {
 							window->showSection(std::make_shared<MessageHistory::SectionMemento>(
 								peerData,
-								nullptr,
+								FullMsgId(),
 								topicId));
 						}
 					},
@@ -511,7 +511,7 @@ void AddHistoryAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item) {
 			}
 			if (const auto window = history->session().tryResolveWindow()) {
 				window->showSection(
-					std::make_shared<MessageHistory::SectionMemento>(current->history()->peer, current, 0));
+					std::make_shared<MessageHistory::SectionMemento>(current->history()->peer, current->fullId(), 0));
 			}
 		},
 		&st::ayuEditsHistoryIcon);

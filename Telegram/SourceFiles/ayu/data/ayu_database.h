@@ -25,6 +25,7 @@ void initialize();
 void addEditedMessage(const EditedMessage &message);
 std::vector<EditedMessage> getEditedMessages(ID accountId, ID userId, ID dialogId, ID messageId, ID minId, ID maxId, int totalLimit);
 bool hasRevisions(ID accountId, ID userId, ID dialogId, ID messageId);
+void removeEditedMessage(ID fakeId);
 
 void addDeletedMessage(const DeletedMessage &message);
 void addDeletedMessages(std::span<const DeletedMessage> messages);

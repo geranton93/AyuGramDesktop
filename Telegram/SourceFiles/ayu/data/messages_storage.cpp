@@ -188,6 +188,10 @@ std::optional<DeletedMessage> snapshotDeletedMessage(
 	}
 }
 
+void removeEditedMessage(ID fakeId) {
+	AyuDatabase::removeEditedMessage(fakeId);
+}
+
 void addDeletedMessage(not_null<HistoryItem*> item) {
 	if (const auto message = snapshotDeletedMessage(item)) {
 		AyuDatabase::addDeletedMessage(*message);
@@ -251,10 +255,13 @@ bool hasDeletedMessages(not_null<PeerData*> peer, ID topicId) {
 }
 
 void removeDeletedMessage(not_null<HistoryItem*> item) {
-	const auto peer = item->history()->peer;
+	removeDeletedMessage(item->history()->peer, item->id.bare);
+}
+
+void removeDeletedMessage(not_null<PeerData*> peer, ID messageId) {
 	const ID accountId = peer->session().userId().bare;
 	const ID userId = accountId & PeerId::kChatTypeMask;
-	AyuDatabase::removeDeletedMessage(accountId, userId, getDialogIdFromPeer(peer), item->id.bare);
+	AyuDatabase::removeDeletedMessage(accountId, userId, getDialogIdFromPeer(peer), messageId);
 }
 
 void clearDeletedMessages(not_null<PeerData*> peer, ID topicId) {
