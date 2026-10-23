@@ -163,6 +163,7 @@ bool BottomInfo::isWide() const {
 		|| !_data.author.isEmpty()
 		|| !_views.isEmpty()
 		|| !_replies.isEmpty()
+		|| !_forwards.isEmpty()
 		|| _effect
 		|| _data.tonStake;
 }
@@ -208,6 +209,33 @@ TextState BottomInfo::textState(
 					*_data.forwardsCount))
 				: QString();
 			result.customTooltipText = fullViews + fullForwards;
+		}
+	}
+	if (!_forwards.isEmpty()) {
+		const auto forwardsWidth = _forwards.maxWidth();
+		const auto right = width()
+			- withTicksWidth
+			- ((_data.flags & Data::Flag::Pinned) ? st::historyPinWidth : 0)
+			- (_views.isEmpty()
+				? 0
+				: (st::historyViewsSpace
+					+ st::historyViewsWidth
+					+ _views.maxWidth()))
+			- st::historyViewsSpace
+			- st::historyViewsWidth
+			- forwardsWidth;
+		const auto inForwards = QRect(
+			right,
+			0,
+			st::historyViewsWidth + forwardsWidth,
+			st::msgDateFont->height
+		).contains(position);
+		if (inForwards) {
+			result.customTooltip = true;
+			result.customTooltipText = tr::lng_forwards_tooltip(
+				tr::now,
+				lt_count_decimal,
+				*_data.forwardsCount);
 		}
 	}
 	const auto inTime = QRect(
@@ -378,6 +406,21 @@ void BottomInfo::paint(
 			firstLineBottom + st::historyViewsTop,
 			outer(right, icon));
 	}
+	if (!_forwards.isEmpty()) {
+		const auto forwardsWidth = _forwards.maxWidth();
+		right -= st::historyViewsSpace + forwardsWidth;
+		_forwards.drawLeft(p, right, position.y(), forwardsWidth, outerWidth);
+
+		const auto &icon = inverted
+			? st->historyForwardsInvertedIcon()
+			: stm->historyForwardsIcon;
+		right -= st::historyViewsWidth;
+		icon.paint(
+			p,
+			right,
+			firstLineBottom + st::ayuHistoryForwardsTop,
+			outerWidth);
+	}
 	if (!_replies.isEmpty()) {
 		const auto repliesWidth = _replies.maxWidth();
 		right -= st::historyViewsSpace + repliesWidth;
@@ -515,6 +558,7 @@ void BottomInfo::layout() {
 	layoutDateText();
 	layoutViewsText();
 	layoutRepliesText();
+	layoutForwardsText();
 	layoutEffectText();
 	initDimensions();
 }
@@ -615,18 +659,14 @@ void BottomInfo::layoutDateText() {
 		TextWithEntities burnt;
 		if (_data.flags & Data::Flag::AyuBurnt) {
 			burnt = Ui::Text::IconEmoji(&st::burntIcon);
-			if (!(_data.flags & Data::Flag::AyuDeleted) && edited.empty()) {
 				burnt.append(' ');
 			}
-		}
 
 		TextWithEntities deleted;
 		if (_data.flags & Data::Flag::AyuDeleted) {
 			deleted = Ui::Text::IconEmoji(&st::deletedIcon);
-			if (edited.empty()) {
 				deleted.append(' ');
 			}
-		}
 
 		const auto author = settings.filterZalgo() ? filterZalgo(_data.author) : _data.author;
 		const auto prefix = !author.isEmpty()
@@ -722,6 +762,19 @@ void BottomInfo::layoutRepliesText() {
 		Ui::NameTextOptions());
 }
 
+void BottomInfo::layoutForwardsText() {
+	if (!AyuSettings::getInstance().showForwardsCount()
+		|| !_data.forwardsCount
+		|| (_data.flags & Data::Flag::Sending)) {
+		_forwards.clear();
+		return;
+	}
+	_forwards.setText(
+		st::msgDateTextStyle,
+		Lang::FormatCountToShort(*_data.forwardsCount).string,
+		Ui::NameTextOptions());
+}
+
 void BottomInfo::layoutEffectText() {
 	if (!_data.effectId) {
 		_effect = nullptr;
@@ -747,6 +800,11 @@ QSize BottomInfo::countOptimalSize() {
 	if (!_replies.isEmpty()) {
 		width += st::historyViewsSpace
 			+ _replies.maxWidth()
+			+ st::historyViewsWidth;
+	}
+	if (!_forwards.isEmpty()) {
+		width += st::historyViewsSpace
+			+ _forwards.maxWidth()
 			+ st::historyViewsWidth;
 	}
 	if (_data.flags & Data::Flag::Pinned) {
