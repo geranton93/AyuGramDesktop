@@ -6,6 +6,7 @@
 // Copyright @Radolyn, 2026
 #include "ayu/ayu_lang.h"
 
+#include "ayu/ayu_settings.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "lang/lang_instance.h"
@@ -320,6 +321,9 @@ void AyuLanguage::fetchLanguage(
 		const QString &id,
 		quint64 generation,
 		bool mirror) {
+	if (AyuSettings::getInstance().reduceNetworkActivity()) {
+		return;
+	}
 	networkManager.setProxy(QNetworkProxy::DefaultProxy);
 	if (Core::App().settings().proxy().isEnabled()) {
 		const auto proxy = Core::App().settings().proxy().selected();

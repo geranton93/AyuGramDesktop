@@ -266,6 +266,8 @@ void AyuMusicButton::makeCover() {
 	// running. Snapshot the value now instead of re-reading the live
 	// setting from the background thread.
 	const auto adaptiveCoverColor = AyuSettings::getInstance().adaptiveCoverColor();
+	const auto fetchCover
+		= !AyuSettings::getInstance().reduceNetworkActivity();
 	crl::async(
 		[=,
 			cover = std::move(cover),
@@ -273,7 +275,7 @@ void AyuMusicButton::makeCover() {
 			titleText = _titleText,
 			overrideBg = _overrideBg]() mutable
 		{
-			if (cover.noCover) {
+			if (cover.noCover && fetchCover) {
 				const auto image = Ayu::Ui::Itunes::FetchCover(
 					performerText,
 					titleText,

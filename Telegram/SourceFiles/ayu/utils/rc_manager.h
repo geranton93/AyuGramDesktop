@@ -103,8 +103,8 @@ private:
 
 	QString _donateUsername = QString("@ayugramOwner");
 	QString _donateAmountUsd = QString("5.00");
-	QString _donateAmountTon = QString("3.50");
-	QString _donateAmountRub = QString("386");
+	QString _donateAmountTon = QString("4.25");
+	QString _donateAmountRub = QString("403");
 
 	QTimer* _timer = nullptr;
 
@@ -114,5 +114,7 @@ private:
 	bool _useExteraFallback = false;
 	bool _retryAttempted = false;
 	bool _responseTooLarge = false;
+
+	rpl::lifetime _lifetime;
 
 };
