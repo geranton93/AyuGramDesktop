@@ -2722,6 +2722,9 @@ void Message::paintFromName(
 					x - 2 * _fromNameStatus->skip,
 					y + _fromNameStatus->skip),
 				.paused = context.paused || On(PowerSaving::kEmojiStatus),
+				.internal = {
+					.forceFirstFrame = AyuFeatures::MessageShot::isTakingShot(),
+				},
 			};
 			_fromNameStatus->custom->paintWithRepaint(
 				p,
