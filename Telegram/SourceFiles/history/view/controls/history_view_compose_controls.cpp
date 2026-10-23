@@ -3287,6 +3287,7 @@ void ComposeControls::init() {
 		AyuSettings::getInstance().channelBottomButtonChanges() | rpl::to_empty,
 		AyuSettings::getInstance().removeMessageTailChanges() | rpl::to_empty
 	) | rpl::on_next([=] {
+		updateAttachBotsMenu();
 		updateSendButtonType();
 		updateControlsVisibility();
 		updateControlsGeometry(_wrap->size());
@@ -6283,7 +6284,7 @@ void ComposeControls::updateAttachBotsMenu() {
 	}
 	_attachBotsMenu->setOrigin(
 		Ui::PanelAnimation::Origin::BottomLeft);
-	if (!ChatHelpers::ShowPanelOnClick()) {
+	if (AyuSettings::getInstance().showAttachPopup()) {
 		_attachToggle->installEventFilter(_attachBotsMenu.get());
 	}
 	_attachBotsMenu->heightValue(
