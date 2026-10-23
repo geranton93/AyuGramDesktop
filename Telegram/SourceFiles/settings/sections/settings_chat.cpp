@@ -1837,6 +1837,8 @@ void SetupDefaultThemes(
 			style::palette embeddedPalette;
 			const auto color = AyuFeatures::MessageShot::getSelectedColorFromDefault();
 			Window::Theme::PreparePaletteCallback(false, color)(embeddedPalette);
+			AyuFeatures::MessageShot::setChosenBackground(
+				AyuFeatures::MessageShot::defaultThemeBackground());
 			AyuFeatures::MessageShot::setPalette(embeddedPalette);
 			return;
 		}
@@ -1847,6 +1849,8 @@ void SetupDefaultThemes(
 				const auto colorizer = ColorizerFrom(*scheme, *color);
 				auto instance = Window::Theme::Instance();
 				if (Window::Theme::LoadFromFile(path, &instance, nullptr, nullptr, colorizer)) {
+					AyuFeatures::MessageShot::setChosenBackground(
+						AyuFeatures::MessageShot::themeBackground(instance));
 					AyuFeatures::MessageShot::setPalette(instance.palette);
 					return;
 				}
@@ -1854,6 +1858,8 @@ void SetupDefaultThemes(
 		}
 		const Data::CloudTheme theme;
 		if (const auto preview = PreviewFromFile(QByteArray(), path, theme)) {
+			AyuFeatures::MessageShot::setChosenBackground(
+				AyuFeatures::MessageShot::themeBackground(preview->instance));
 			AyuFeatures::MessageShot::setPalette(preview->instance.palette);
 		}
 	};
