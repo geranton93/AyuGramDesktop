@@ -82,6 +82,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/features/forward/ayu_forward.h"
+#include "ayu/utils/qt_key_modifiers_extended.h"
 
 namespace {
 constexpr auto kStoryRepostLottieStartDelay = crl::time(450);
@@ -278,6 +279,7 @@ ShareBox::ShareBox(QWidget*, Descriptor &&descriptor)
 	? std::move(_descriptor.copyLinkText)
 	: tr::lng_share_copy_link())
 , _searchTimer([=] { searchByUsername(); }) {
+	_forwardOptions.dropNames = _descriptor.forwardOptions.dropNames;
 	if (_bottomWidget) {
 		_bottomWidget->setParent(this);
 		_bottomWidget->resizeToWidth(st::boxWideWidth);
@@ -2516,6 +2518,7 @@ void FastShareMessage(
 			.captionsCount = ItemsForwardCaptionsCount(items),
 			.show = !hasOnlyForcedForwardedInfo
 				&& canShowRichForwardOptions,
+			.dropNames = base::IsExtendedContextMenuModifierPressed(),
 		},
 		.moneyRestrictionError = ShareMessageMoneyRestrictionError(),
 	};
