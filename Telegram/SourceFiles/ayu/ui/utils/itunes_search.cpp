@@ -23,19 +23,37 @@
 namespace Ayu::Ui::Itunes {
 namespace {
 
+struct ItunesTrack
+{
+	QString trackName;
+	QString artistName;
+	QString collectionName;
+	QString artworkUrl100;
+};
+
 struct CacheEntry
 {
 	QImage image;
 };
+
+struct TracksEntry
+{
+	QList<ItunesTrack> tracks;
+};
+
+std::mutex &cacheMutex() {
+	static std::mutex m;
+	return m;
+}
 
 QCache<QString, CacheEntry> &cache() {
 	static QCache<QString, CacheEntry> c(50);
 	return c;
 }
 
-std::mutex &cacheMutex() {
-	static auto result = std::mutex();
-	return result;
+QCache<QString, TracksEntry> &tracksCache() {
+	static QCache<QString, TracksEntry> c(50);
+	return c;
 }
 
 QString translitSafe(const QString &s) {
@@ -597,32 +615,38 @@ QString translitSafe(const QString &s) {
 	return out;
 }
 
-QString normalized(const QString &s) {
-	auto lower = s.trimmed().toLower();
-	return translitSafe(lower);
+QStringList splitArtists(const QString &artists) {
+	static const auto splitter = QRegularExpression(
+		uR"((?i)\s*(?:,|&|\bfeat\b\.?|\bft\b\.?)\s*)"_q,
+		QRegularExpression::UseUnicodePropertiesOption);
+	auto list = artists.split(splitter, Qt::SkipEmptyParts);
+	for (auto &e : list) {
+		e = e.trimmed();
+	}
+	list.removeIf([](const QString &e) { return e.isEmpty(); });
+	return list;
 }
 
-bool hasCommonArtist(const QStringList &baseArtists, const QString &itunesArtists) {
-	if (itunesArtists.trimmed().isEmpty()) return false;
-	static const QRegularExpression splitter(QString::fromUtf8(R"((?i)\s*(?:,|&|feat\.?|ft\.?)\s*)"));
-	const auto itunesList = QString(itunesArtists)
-		.split(splitter, Qt::SkipEmptyParts)
-		.replaceInStrings(QRegularExpression("^\\s+|\\s+$"), QString());
+bool hasCommonArtist(
+		const QStringList &baseArtists,
+		const QString &itunesArtists) {
+	if (itunesArtists.trimmed().isEmpty()) {
+		return false;
+	}
+	const auto itunesList = splitArtists(itunesArtists);
 	for (const auto &base : baseArtists) {
-		const auto b = normalized(base);
-		for (const auto &it : itunesList) {
-			const auto i = normalized(it);
-			if (i == b) return true;
+		const auto baseLower = base.toLower();
+		const auto baseTranslit = translitSafe(baseLower);
+		for (const auto &itunes : itunesList) {
+			const auto itunesLower = itunes.toLower();
+			if (itunesLower == baseLower
+				|| itunesLower == baseTranslit
+				|| translitSafe(itunesLower) == baseLower) {
+				return true;
+			}
 		}
 	}
 	return false;
-}
-
-QStringList splitArtists(const QString &artists) {
-	static const QRegularExpression splitter(QString::fromUtf8(R"((?i)\s*(?:,|&|feat\.?|ft\.?)\s*)"));
-	auto list = artists.split(splitter, Qt::SkipEmptyParts);
-	for (auto &e : list) e = e.trimmed();
-	return list;
 }
 
 std::unique_ptr<QNetworkReply, void(*)(QNetworkReply *)> execWithTimeout(
@@ -659,20 +683,17 @@ QByteArray getBytesWithTimeout(const QUrl &url, int timeoutMs, QByteArray *conte
 	return reply->readAll();
 }
 
-struct ItunesTrack
-{
-	QString trackName;
-	QString artistName;
-	QString collectionName;
-	QString artworkUrl100;
-};
-
-QList<ItunesTrack> parseTracks(const QByteArray &json) {
-	QList<ItunesTrack> out;
-	auto doc = QJsonDocument::fromJson(json);
-	if (!doc.isObject()) return out;
-	auto root = doc.object();
-	auto results = root.value(QString::fromUtf8("results")).toArray();
+std::optional<QList<ItunesTrack>> parseTracks(const QByteArray &json) {
+	const auto doc = QJsonDocument::fromJson(json);
+	if (!doc.isObject()) {
+		return std::nullopt;
+	}
+	const auto value = doc.object().value(u"results"_q);
+	if (!value.isArray()) {
+		return std::nullopt;
+	}
+	const auto results = value.toArray();
+	auto out = QList<ItunesTrack>();
 	out.reserve(results.size());
 	for (const auto &v : results) {
 		const auto o = v.toObject();
@@ -717,6 +738,32 @@ QString upgradeArtworkSize(QString url, int sizeHint) {
 	return url;
 }
 
+QList<ItunesTrack> fetchTracks(
+		const QString &performer,
+		const QString &title,
+		const QString &key,
+		int timeoutMs) {
+	{
+		const auto lock = std::lock_guard(cacheMutex());
+		if (const auto entry = tracksCache().object(key)) {
+			return entry->tracks;
+		}
+	}
+	const auto json = getBytesWithTimeout(
+		buildItunesUrl(performer, title),
+		timeoutMs);
+	if (json.isEmpty()) {
+		return {};
+	}
+	auto tracks = parseTracks(json);
+	if (!tracks) {
+		return {};
+	}
+	const auto lock = std::lock_guard(cacheMutex());
+	tracksCache().insert(key, new TracksEntry{ *tracks });
+	return std::move(*tracks);
+}
+
 } // namespace
 
 QImage FetchCover(const QString &performer, const QString &title, int sizeHintPx, int timeoutMs) {
@@ -731,11 +778,9 @@ QImage FetchCover(const QString &performer, const QString &title, int sizeHintPx
 			return entry->image;
 		}
 	}
+	}
 
-	const auto url = buildItunesUrl(perf, titl);
-	const auto json = getBytesWithTimeout(url, timeoutMs);
-	if (json.isEmpty()) return {};
-	const auto tracks = parseTracks(json);
+	const auto tracks = fetchTracks(perf, titl, key, timeoutMs);
 	if (tracks.isEmpty()) return {};
 
 	const auto baseArtists = splitArtists(perf);
