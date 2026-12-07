@@ -3554,6 +3554,7 @@ if (NOT DESKTOP_APP_DISABLE_AUTOUPDATE AND NOT build_macstore AND NOT build_wins
         _other/updater_linux.cpp
         _other/updater_osx.m
         _other/updater.h
+        _other/updater_linux.h
     )
 
     set_target_properties(Updater PROPERTIES

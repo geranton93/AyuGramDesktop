@@ -652,18 +652,22 @@ jobs:
           $helper = Join-Path $release ($helperFolder + '\TelegramWidgetHelper.exe')
           if (-not (Test-Path $helper)) { throw 'TelegramWidgetHelper.exe was not built' }
 
-          if ('${{ needs.preflight.outputs.windows_signed }}' -eq '1') {
+          $windowsSigned = '${{ needs.preflight.outputs.windows_signed }}' -eq '1'
+          $signAndVerify = {
+            param([string[]] $files)
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:AYUGRAM_WINDOWS_SIGNING_PFX_PASSWORD /tr http://timestamp.digicert.com /td SHA256 @files
+            if ($LASTEXITCODE -ne 0) { throw 'Windows code signing failed' }
+            foreach ($file in $files) {
+              & $signtool.FullName verify /pa /all $file
+              if ($LASTEXITCODE -ne 0) { throw "$file signature verification failed" }
+            }
+          }
+          if ($windowsSigned) {
             [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:AYUGRAM_WINDOWS_SIGNING_PFX_BASE64))
             $signtool = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin') -Filter signtool.exe -Recurse | Sort-Object FullName | Select-Object -Last 1
             if (-not $signtool) { throw 'signtool.exe was not found' }
             # The helper digest AyuGram.exe pins leaves the certificate table out, signing keeps it valid.
-            $signed = @((Join-Path $release 'AyuGram.exe'), (Join-Path $release 'Updater.exe'), $helper)
-            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:AYUGRAM_WINDOWS_SIGNING_PFX_PASSWORD /tr http://timestamp.digicert.com /td SHA256 @signed
-            if ($LASTEXITCODE -ne 0) { throw 'Windows code signing failed' }
-            foreach ($file in $signed) {
-              & $signtool.FullName verify /pa /all $file
-              if ($LASTEXITCODE -ne 0) { throw "$file signature verification failed" }
-            }
+            & $signAndVerify @((Join-Path $release 'AyuGram.exe'), (Join-Path $release 'Updater.exe'), $helper)
           } else {
             Write-Host '::notice::Windows signing material is absent: publishing an unsigned Windows build.'
           }
@@ -676,16 +680,16 @@ jobs:
             choco install innosetup --no-progress --yes
           }
           if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 ISCC.exe was not found' }
-          $installerOptions = @()
-          if ('${{ needs.preflight.outputs.windows_signed }}' -ne '1') {
-            $installerOptions += '/DMyUnsignedInstaller=1'
-          }
-          & $iscc @installerOptions /DMyAppVersion=$version /DMyAppVersionFull=$versionFull `
+          # setup.iss signs through an IDE-configured sha256 SignTool, which hosted runners do not have.
+          & $iscc /DMyUnsignedInstaller=1 /DMyAppVersion=$version /DMyAppVersionFull=$versionFull `
             "/DReleasePath=$release" /DMyBuildTarget=${{ matrix.target }} "/DMyOutputBaseFilename=$setupBase" `
             (Join-Path $env:GITHUB_WORKSPACE 'Telegram\build\setup.iss')
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
           $setup = Join-Path $release ($setupBase + '.exe')
           if (-not (Test-Path $setup)) { throw "Installer was not created: $setup" }
+          if ($windowsSigned) {
+            & $signAndVerify @($setup)
+          }
           Move-Item $setup (Join-Path $artifact (Split-Path $setup -Leaf))
 
           $stage = Join-Path $env:RUNNER_TEMP 'ayugram-portable'
