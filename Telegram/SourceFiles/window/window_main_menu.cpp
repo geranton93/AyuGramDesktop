@@ -863,7 +863,10 @@ void MainMenu::setupMenu() {
 		const auto news = addBadgedAction(
 			tr::lng_menu_news(),
 			{ &st::menuIconNews },
-			Api::NewsAvailableValue(session),
+			Api::NewsAvailableValue(session) | rpl::map([](bool available) {
+				return available
+					&& AyuSettings::getInstance().showNewsInDrawer();
+			}),
 			QDate(2026, 12, 3));
 		news->setClickedCallback([=] {
 			showNews(news->clickModifiers());
