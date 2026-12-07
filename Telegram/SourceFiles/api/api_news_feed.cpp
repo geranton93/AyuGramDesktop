@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "data/data_user.h"
 
 
 namespace Api {
@@ -240,8 +241,9 @@ bool NewsAvailable(not_null<Main::Session*> session) {
 	const auto value = session->appConfig().get<QString>(
 		u"news_feed"_q,
 		u"enabled"_q);
+	// AyuGram: read the server flag, isPremium() is true under local premium.
 	return (value == u"premium"_q)
-		? session->premium()
+		? bool(session->user()->flags() & UserDataFlag::Premium)
 		: (value != u"disabled"_q);
 }
 
@@ -249,7 +251,10 @@ rpl::producer<bool> NewsAvailableValue(not_null<Main::Session*> session) {
 	const auto weak = base::make_weak(session);
 	return rpl::merge(
 		session->appConfig().value(),
-		Data::AmPremiumValue(session) | rpl::to_empty
+		session->user()->flagsValue( // AyuGram
+		) | rpl::filter([](UserData::Flags::Change change) {
+			return (change.diff & UserDataFlag::Premium);
+		}) | rpl::to_empty
 	) | rpl::take_while([=] {
 		return weak != nullptr;
 	}) | rpl::map([=] {
