@@ -7,21 +7,21 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "storage/file_download.h"
 
+#include "apiwrap.h"
+#include "base/bytes.h"
+#include "core/application.h"
+#include "core/crash_reports.h"
+#include "core/file_location.h"
 #include "data/data_document.h"
-#include "data/data_session.h"
 #include "data/data_file_origin.h"
+#include "data/data_session.h"
+#include "main/main_session.h"
 #include "mainwidget.h"
 #include "mainwindow.h"
-#include "core/application.h"
-#include "core/file_location.h"
-#include "storage/storage_account.h"
+#include "platform/platform_file_utilities.h"
 #include "storage/file_download_mtproto.h"
 #include "storage/file_download_web.h"
-#include "platform/platform_file_utilities.h"
-#include "main/main_session.h"
-#include "apiwrap.h"
-#include "core/crash_reports.h"
-#include "base/bytes.h"
+#include "storage/storage_account.h"
 
 namespace {
 
@@ -145,7 +145,7 @@ void FileLoader::finishWithBytes(const QByteArray &data) {
 			return;
 		}
 		file().seek(0);
-		if (file().write(_data) != qint64(_data.size())) {
+		if (file().write(_data) != qint64(_data.size()) || !file().flush()) {
 			cancel(FailureReason::FileWriteFailure);
 			return;
 		}
@@ -377,10 +377,8 @@ void FileLoader::cancel(FailureReason fail) {
 
 	_cancelled = true;
 	_finished = true;
-	if (_fileIsOpen) {
-		file().close();
-		_fileIsOpen = false;
-		file().remove();
+	if (base::take(_fileIsOpen)) {
+		Platform::File::CloseAndRemoveIfUnmoved(file());
 	}
 	_data = QByteArray();
 
@@ -414,7 +412,10 @@ bool FileLoader::writeResultPart(int64 offset, bytes::const_span buffer) {
 			_skippedBytes += offset - fsize;
 		}
 		file().seek(offset);
-		if (file().write(reinterpret_cast<const char*>(buffer.data()), buffer.size()) != qint64(buffer.size())) {
+		if (file().write(
+				reinterpret_cast<const char*>(buffer.data()),
+				buffer.size()) != qint64(buffer.size())
+			|| !file().flush()) {
 			cancel(FailureReason::FileWriteFailure);
 			return false;
 		}
@@ -480,11 +481,17 @@ bool FileLoader::finalizeResult() {
 			return false;
 		}
 	}
+	if (_fileIsOpen && !file().flush()) {
+		cancel(FailureReason::FileWriteFailure);
+		return false;
+	}
 
 	_finished = true;
-	if (_fileIsOpen) {
+	if (base::take(_fileIsOpen)) {
+		if (!Platform::File::IsUnmoved(file())) {
+			_filename = QString();
+		}
 		file().close();
-		_fileIsOpen = false;
 		Platform::File::PostprocessDownloaded(
 			QFileInfo(file()).absoluteFilePath());
 	}

@@ -24,11 +24,27 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat_helpers.h"
 #include "styles/style_menu_icons.h"
 
+// AyuGram includes
+#include "ayu/ayu_settings.h"
+
+
 namespace HistoryView::Controls {
 namespace {
 
+// AyuGram: ghost "send without sound" makes silent sending the default
+// (see ShouldSendSilent), so the alternate send action goes with sound.
+// Same rule as GhostSendWithSound in menu/menu_send.cpp.
+[[nodiscard]] bool GhostSendWithSound(
+		not_null<Main::Session*> session,
+		const SendMenu::Details &details) {
+	return !details.silentByDefault.has_value()
+		&& !Api::SendOptions().sendSilent()
+		&& AyuSettings::ghost(session).shouldSendWithoutSound();
+}
+
 void FillStashMenu(
 		not_null<Ui::PopupMenu*> menu,
+		not_null<Main::Session*> session,
 		std::shared_ptr<ChatHelpers::Show> show,
 		const SendMenu::Details &details,
 		Fn<void()> remove,
@@ -40,10 +56,20 @@ void FillStashMenu(
 		std::move(remove),
 		&st::menuIconDelete);
 	if (type != Type::Disabled && type != Type::Reminder) {
-		menu->addAction(
-			tr::lng_send_silent_message(tr::now),
-			[=] { send({ .silent = true }); },
-			&st::defaultComposeIcons.menuMute);
+		if (GhostSendWithSound(session, details)) {
+			// AyuGram: the alternate action sends with sound,
+			// as in SendMenu::FillSendMenu.
+			menu->addAction(
+				tr::ayu_SendWithSound(tr::now),
+				[=] { send({ .silent = false }); },
+				&st::defaultComposeIcons.menuUnmute);
+		} else {
+			SendMenu::AddAlternateSendAction(
+				menu,
+				st::defaultComposeIcons,
+				details.silentByDefault,
+				send);
+		}
 	}
 	if (type == Type::Scheduled
 		|| type == Type::ScheduledToUser
@@ -80,6 +106,7 @@ StashManager::StashManager(StashManagerDescriptor &&descriptor)
 			}
 			FillStashMenu(
 				menu,
+				_data.session,
 				_data.show,
 				_data.menuDetails(),
 				crl::guard(this, [=] { remove(); }),

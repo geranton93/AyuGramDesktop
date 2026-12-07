@@ -9,8 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/flags.h"
 #include "data/data_unsent_read_generation.h"
-#include "dialogs/dialogs_entry.h"
 #include "dialogs/ui/dialogs_message_view.h"
+#include "dialogs/dialogs_entry.h"
 #include "ui/text/text.h"
 
 #include <deque>

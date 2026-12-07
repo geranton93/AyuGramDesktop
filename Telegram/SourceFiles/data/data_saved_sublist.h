@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/timer.h"
 #include "data/data_thread.h"
+#include "data/data_unsent_read_till.h"
 #include "dialogs/ui/dialogs_message_view.h"
 
 class PeerData;
@@ -70,6 +71,8 @@ public:
 		const MTPDmonoForumDialog &dialog,
 		not_null<HistoryItem*> topItem);
 	void readTillEnd();
+	// AyuGram
+	void readTillEndPassthrough();
 	void requestChatListMessage();
 	void setRestorePinnedWhenNonEmpty(bool restore);
 
@@ -149,8 +152,10 @@ private:
 	void setUnreadCount(std::optional<int> count);
 	void readTill(MsgId tillId, HistoryItem *tillIdItem);
 	void checkReadTillEnd();
-	void sendReadTillRequest();
+	void sendReadTillRequest(bool passthrough = false);
 	void reloadUnreadCountIfNeeded();
+	// AyuGram
+	[[nodiscard]] bool readRequestsAllowed() const;
 
 	[[nodiscard]] bool buildFromData(not_null<Viewer*> viewer);
 	[[nodiscard]] bool applyUpdate(const MessageUpdate &update);
@@ -188,6 +193,8 @@ private:
 	base::Timer _readRequestTimer;
 	mtpRequestId _readRequestId = 0;
 	MsgId _sentReadTill = 0;
+	// AyuGram
+	UnsentReadTill<MsgId> _readTillNotSent;
 
 	bool _restorePinnedWhenNonEmpty = false;
 

@@ -2,8 +2,8 @@
 
 set -e
 FullExecPath=$PWD
-pushd `dirname $0` > /dev/null
-FullScriptPath=`pwd`
+pushd "$(dirname "$0")" > /dev/null
+FullScriptPath=$(pwd)
 popd > /dev/null
 
 if [ ! -d "$FullScriptPath/../../../../DesktopPrivate" ]; then
@@ -16,7 +16,7 @@ if [ ! -d "$FullScriptPath/../../../../DesktopPrivate" ]; then
 fi
 
 HomePath="$FullScriptPath/../.."
-cd $HomePath
+cd "$HomePath"
 
 ProjectPath="$HomePath/../out"
 ReleasePath="$ProjectPath/Release"
@@ -28,14 +28,14 @@ fi
 
 ./configure.sh -DDESKTOP_APP_ENABLE_LTO=ON
 
-cd $ProjectPath
+cd "$ProjectPath"
 cmake --build . --config Release --target Telegram
-cd $ReleasePath
+cd "$ReleasePath"
 
 echo "$BinaryName build complete!"
 
 Error () {
-  cd $FullExecPath
+  cd "$FullExecPath"
   echo "$1"
   exit 1
 }
@@ -48,8 +48,14 @@ if [ ! -f "$ReleasePath/Updater" ]; then
   Error "Updater not found!"
 fi
 
-rm -rf "$ReleasePath/root"
+if [ ! -f "$ReleasePath/TelegramHelpers/TelegramWidgetHelper" ]; then
+  Error "TelegramWidgetHelper not found!"
+fi
+
+rm -rf "${ReleasePath:?}/root"
 mkdir "$ReleasePath/root"
 mv "$ReleasePath/$BinaryName" "$ReleasePath/root/"
 mv "$ReleasePath/Updater" "$ReleasePath/root/"
 mv "$ReleasePath/Packer" "$ReleasePath/root/"
+mkdir "$ReleasePath/root/TelegramHelpers"
+mv "$ReleasePath/TelegramHelpers/TelegramWidgetHelper" "$ReleasePath/root/TelegramHelpers/"

@@ -65,6 +65,9 @@ PromoSuggestions::PromoSuggestions(
 			_topPromotionNextRequestTime = 0;
 			refreshTopPromotion();
 		}
+		// AyuGram: let the chats list top bar suggestion (custom promo,
+		// Premium offer) recompute its winner right away.
+		_refreshed.fire({});
 	}, _lifetime);
 }
 
@@ -113,6 +116,11 @@ void PromoSuggestions::refreshTopPromotion() {
 
 		result.match([&](const MTPDhelp_promoDataEmpty &data) {
 			setTopPromoted(nullptr, QString(), QString());
+			if (!_pendingSuggestions.empty() || _custom) {
+				_pendingSuggestions.clear();
+				_custom = std::nullopt;
+				_refreshed.fire({});
+			}
 		}, [&](const MTPDhelp_promoData &data) {
 			_session->data().processChats(data.vchats());
 			_session->data().processUsers(data.vusers());

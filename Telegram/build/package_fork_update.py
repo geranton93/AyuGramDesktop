@@ -10,6 +10,11 @@ import tempfile
 PRIMARY_KEY_ID = "ayugram-release-2026"
 SECONDARY_KEY_ID = "ayugram-release-secondary-2026"
 
+# Where each client looks for TelegramWidgetHelper next to its own binary:
+# platform/win/widget_helper_image_win.cpp, platform/linux/widget_helper_linux.cpp
+# and platform/mac/widget_helper_mac.mm.
+WIDGET_HELPER_MODULES = {"win": "x86", "win64": "x64", "winarm": "arm64"}
+
 
 def parse_args():
 	parser = argparse.ArgumentParser(
@@ -48,13 +53,23 @@ def update_name(target, arch, version, channel):
 	return f"td-update-{platform}-{version}{suffix}"
 
 
+def widget_helper_path(release_dir, target):
+	if target == "mac":
+		return release_dir / "AyuGram.app" / "Contents" / "Helpers" / "TelegramWidgetHelper"
+	if target == "linux":
+		return release_dir / "TelegramHelpers" / "TelegramWidgetHelper"
+	return release_dir / "modules" / WIDGET_HELPER_MODULES[target] / "TelegramWidgetHelper.exe"
+
+
 def payload_paths(release_dir, target):
+	# Packer names every file relative to the folder of the first path.
 	if target == "mac":
 		return [release_dir / "AyuGram.app"]
 	paths = [release_dir / ("AyuGram.exe" if target.startswith("win") else "AyuGram")]
 	paths.append(release_dir / ("Updater.exe" if target.startswith("win") else "Updater"))
+	paths.append(widget_helper_path(release_dir, target))
 	if target in ("win", "win64"):
-		paths.append(release_dir / "modules" / ("x86" if target == "win" else "x64") / "d3d" / "d3dcompiler_47.dll")
+		paths.append(release_dir / "modules" / WIDGET_HELPER_MODULES[target] / "d3d" / "d3dcompiler_47.dll")
 	return paths
 
 
@@ -82,6 +97,9 @@ def main():
 	for path in payload_paths(release_dir, args.target):
 		if not path.exists():
 			raise SystemExit(f"update payload not found: {path}")
+	helper = widget_helper_path(release_dir, args.target)
+	if helper.is_symlink() or not helper.is_file():
+		raise SystemExit(f"widget helper is not a regular file in the update payload: {helper}")
 	for path in (keys_dir / "root-public.pem", keys_dir / "manifest.min.json", keys_dir / "manifest.sig"):
 		if not path.is_file():
 			raise SystemExit(f"update trust material not found: {path}")

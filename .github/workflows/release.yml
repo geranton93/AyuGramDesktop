@@ -163,13 +163,22 @@ jobs:
             echo "windows_signed=$windows_signed"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Check the update packaging and widget helper identity tooling
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python3 -m unittest \
+            Telegram/build/tests/test_package_fork_update.py \
+            Telegram/build/tests/test_check_widget_helper_identity.py -v
+
   build-macos:
     name: macOS ${{ matrix.arch }}
     needs: preflight
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.macos_arm64_only && '[{"arch":"arm64","feed_platform":"armac","artifact_arch":"arm","runner":"xcode-27"}]' || '[{"arch":"arm64","feed_platform":"armac","artifact_arch":"arm","runner":"macos-15"},{"arch":"x86_64","feed_platform":"mac","artifact_arch":"x64","runner":"macos-15"}]') }}
+        include: ${{ fromJSON(inputs.macos_arm64_only && '[{"arch":"arm64","feed_platform":"armac","artifact_arch":"arm","runner":"xcode-27"}]' || '[{"arch":"arm64","feed_platform":"armac","artifact_arch":"arm","runner":"macos-26"},{"arch":"x86_64","feed_platform":"mac","artifact_arch":"x64","runner":"macos-26"}]') }}
     runs-on: ${{ matrix.runner }}
     env:
       MACOS_ARM64_ONLY: ${{ inputs.macos_arm64_only || false }}
@@ -186,10 +195,63 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Select an Xcode that can harden the widget helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Telegram/cmake/widget_helper_hardening.cmake stops a release
+          # configuration whose compiler lacks the typed allocation that
+          # TelegramWidgetHelper is built with (Xcode 26 or later): keep the
+          # runner's Xcode if it has it, else take the newest one that does.
+          probe="$RUNNER_TEMP/widget-helper-probe.c"
+          printf 'int main(void) { return 0; }\n' > "$probe"
+          hardens() {
+            DEVELOPER_DIR="$1" xcrun clang -x c -ftyped-memory-operations \
+              -fsyntax-only "$probe" >/dev/null 2>&1 &&
+              DEVELOPER_DIR="$1" xcrun clang++ -x c++ -ftyped-cxx-new-delete \
+                -ftyped-cxx-delete -fsyntax-only "$probe" >/dev/null 2>&1
+          }
+          version_key() {
+            awk -F. '{ printf "%05d%05d%05d\n", $1, $2, $3 }' <<< "$1"
+          }
+          current="$(xcode-select -p)"
+          selected=
+          if [[ "$current" == *.app/Contents/Developer ]] && hardens "$current"; then
+            selected="$current"
+          else
+            candidates="$RUNNER_TEMP/xcode-candidates.txt"
+            : > "$candidates"
+            for path in /Applications/Xcode*.app; do
+              [[ -d "$path/Contents/Developer" ]] || continue
+              case "$path" in
+                *[Bb]eta*|*_RC*) continue ;;
+              esac
+              version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$path/Contents/Info.plist" 2>/dev/null || true)"
+              [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
+              printf '%s %s\n' "$(version_key "$version")" "$path/Contents/Developer" >> "$candidates"
+            done
+            while read -r _ developer; do
+              if hardens "$developer"; then
+                selected="$developer"
+                break
+              fi
+            done < <(sort -r "$candidates")
+            rm -f "$candidates"
+            if [[ -z "$selected" ]]; then
+              echo "::error::No Xcode on this runner has the typed allocation TelegramWidgetHelper needs (Xcode 26 or later), the default is $current."
+              exit 1
+            fi
+            sudo xcode-select -s "$selected"
+          fi
+          rm -f "$probe"
+          xcodebuild -version
+          xcrun clang --version
+
       - name: Prepare native dependencies
         shell: bash
         run: |
           set -euo pipefail
+          brew list wget >/dev/null 2>&1 || brew install wget
           brew list automake >/dev/null 2>&1 || brew install automake
           brew list libtool >/dev/null 2>&1 || brew install libtool
           brew list meson >/dev/null 2>&1 || brew install meson
@@ -207,6 +269,25 @@ jobs:
             python3 Telegram/build/prepare/prepare.py silent
           fi
           df -h .
+
+          # TelegramWidgetHelper builds its Rust part with cargo while CMake
+          # builds Telegram: pin the toolchain prepare.py installed rather
+          # than whatever rustup the runner image has on PATH.
+          if [[ ! -x ../ThirdParty/rust/cargo/bin/cargo ]]; then
+            echo "::error::prepare.py did not install the Rust toolchain in ../ThirdParty/rust."
+            exit 1
+          fi
+          rust="$(cd ../ThirdParty/rust && pwd -P)"
+          export RUSTUP_HOME="$rust/rustup" CARGO_HOME="$rust/cargo"
+          "$rust/cargo/bin/cargo" --version
+          installed="$("$rust/cargo/bin/rustup" target list --installed)"
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            if ! grep -qx "$target" <<< "$installed"; then
+              echo "::error::The prepared Rust toolchain has no $target target."
+              exit 1
+            fi
+          done
+          echo "TDESKTOP_CARGO=$rust/cargo/bin/cargo" >> "$GITHUB_ENV"
 
       - name: Build AyuGram and Packer
         shell: bash
@@ -228,8 +309,13 @@ jobs:
               -DCMAKE_XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS=NO
             )
           fi
-          QT=6.11.2 cmake "${args[@]}" \
+          # Xcode signs nothing: the next step signs the bundle inside-out,
+          # and TelegramWidgetHelper is signed by its own POST_BUILD command
+          # before its identity is recorded in Telegram.
+          QT=6.12.0 cmake "${args[@]}" \
             -DPython3_EXECUTABLE="$(command -v python3)" \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DTDESKTOP_CARGO="$TDESKTOP_CARGO" \
             -DDESKTOP_APP_SPECIAL_TARGET=mac \
             -DDESKTOP_APP_MAC_ARCH="${{ matrix.arch }}" \
             -DDESKTOP_APP_DISABLE_AUTOUPDATE=OFF \
@@ -238,9 +324,19 @@ jobs:
             -DTDESKTOP_API_ID="$TDESKTOP_API_ID" \
             -DTDESKTOP_API_HASH="$TDESKTOP_API_HASH"
           cmake --build out --config Release --target "${targets[@]}" "${parallel[@]}"
-          test -d out/Release/AyuGram.app
+          app=out/Release/AyuGram.app
+          test -d "$app"
+          test -f "$app/Contents/Helpers/TelegramWidgetHelper"
           if [[ "$MACOS_ARM64_ONLY" != true ]]; then
             test -x out/Release/Packer
+          fi
+          python3 Telegram/build/sign_mac.py --check "$app"
+          python3 Telegram/build/check_widget_helper_identity.py \
+            --kind cdhash --build-dir out \
+            --helper "$app/Contents/Helpers/TelegramWidgetHelper"
+          if [[ "$MACOS_ARM64_ONLY" == true ]]; then
+            rm -rf out/widget_helper_rust/target
+            df -h .
           fi
 
       - name: Sign, notarize and package macOS artifacts
@@ -267,6 +363,7 @@ jobs:
 
           primary="$RUNNER_TEMP/ayugram-release-private.pem"
           secondary="$RUNNER_TEMP/ayugram-release-secondary-private.pem"
+          verify_root="$RUNNER_TEMP/ayugram-artifact-check"
           cleanup() {
             rm -f "$primary" "$secondary"
             if [[ -n "${notarization_zip:-}" ]]; then
@@ -278,8 +375,22 @@ jobs:
             if [[ -n "${keychain:-}" ]]; then
               security delete-keychain "$keychain" >/dev/null 2>&1 || true
             fi
+            if [[ -n "${dmg_mount:-}" && -d "$dmg_mount/AyuGram.app" ]]; then
+              hdiutil detach -force "$dmg_mount" >/dev/null 2>&1 || true
+            fi
+            rm -rf "$verify_root"
           }
           trap cleanup EXIT
+
+          # The client launches Contents/Helpers/TelegramWidgetHelper only if
+          # it still has the identity recorded at build time (ad hoc client)
+          # or the client's leaf certificate, identifier and entitlements.
+          check_bundle() {
+            python3 Telegram/build/sign_mac.py --check "$1" &&
+              python3 Telegram/build/check_widget_helper_identity.py \
+                --kind cdhash --build-dir out --app "$1" &&
+              codesign --verify --deep --strict --verbose=2 "$1"
+          }
 
           if [[ "${{ needs.preflight.outputs.macos_signed }}" = 1 ]]; then
             p12="$RUNNER_TEMP/ayugram-signing.p12"
@@ -296,12 +407,17 @@ jobs:
             security set-key-partition-list \
               -S apple-tool:,apple:,codesign: \
               -s -k "$keychain_password" "$keychain"
-            codesign --force --deep --timestamp --options runtime \
-              --sign "$AYUGRAM_MACOS_SIGNING_IDENTITY" \
-              --entitlements Telegram/Telegram/Telegram.entitlements "$app"
-            codesign --verify --deep --strict --verbose=2 "$app"
+            # Inside-out without --deep: nested code first, then the widget
+            # helper with its own entitlements and preserved identifier, then
+            # the bundle. --deep would give the helper the app's entitlements
+            # and a file-name identifier, and the client would refuse it.
+            python3 Telegram/build/sign_mac.py "$app" \
+              --identity "$AYUGRAM_MACOS_SIGNING_IDENTITY" \
+              --entitlements Telegram/Telegram/Telegram.entitlements \
+              --timestamp --runtime --keychain "$keychain"
+            check_bundle "$app"
 
-            notarization_zip="$artifact/AyuGram-notarization-${platform}-${version}${suffix}.zip"
+            notarization_zip="$RUNNER_TEMP/AyuGram-notarization-${platform}-${version}${suffix}.zip"
             ditto -c -k --keepParent "$app" "$notarization_zip"
             xcrun notarytool submit "$notarization_zip" \
               --apple-id "$AYUGRAM_APPLE_ID" \
@@ -312,9 +428,11 @@ jobs:
             xcrun stapler validate "$app"
           else
             echo "::notice::Apple signing material is absent: ad hoc signing the macOS build without notarization."
-            codesign --force --deep --sign - "$app"
-            codesign --verify --deep --strict "$app"
+            # Nested code and the bundle are signed ad hoc, the widget helper
+            # keeps the ad hoc signature whose CDHash the client was built with.
+            python3 Telegram/build/sign_mac.py "$app" --identity=-
           fi
+          check_bundle "$app"
 
           if [[ "$MACOS_ARM64_ONLY" != true ]]; then
             dmg="$artifact/td-setup-mac-${{ matrix.artifact_arch }}-${version}${suffix}.dmg"
@@ -323,6 +441,21 @@ jobs:
           fi
           portable="$artifact/td-portable-mac-${{ matrix.artifact_arch }}-${version}${suffix}.zip"
           ditto -c -k --keepParent "$app" "$portable"
+
+          rm -rf "$verify_root"
+          mkdir -p "$verify_root/zip"
+          ditto -x -k "$portable" "$verify_root/zip"
+          check_bundle "$verify_root/zip/AyuGram.app"
+          if [[ "$MACOS_ARM64_ONLY" != true ]]; then
+            dmg_mount="$verify_root/dmg"
+            mkdir -p "$dmg_mount"
+            hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$dmg_mount" "$dmg"
+            dmg_checked=0
+            check_bundle "$dmg_mount/AyuGram.app" || dmg_checked=1
+            hdiutil detach "$dmg_mount" || hdiutil detach -force "$dmg_mount"
+            test "$dmg_checked" = 0
+          fi
+          rm -rf "$verify_root"
 
           if [[ "$MACOS_ARM64_ONLY" != true ]]; then
             printf '%s\n' "$AYUGRAM_UPDATE_RELEASE_PRIVATE_KEY" > "$primary"
@@ -420,8 +553,28 @@ jobs:
           git config --global user.name 'AyuGram CI'
           git config --global user.email 'ci@ayugram.local'
           $env:Platform = '${{ matrix.platform }}'
-          $env:QT = '6.11.2'
+          $env:QT = '6.12.0'
           python Telegram/build/prepare/prepare.py silent
+          if ($LASTEXITCODE -ne 0) { throw 'prepare.py failed' }
+
+          # TelegramWidgetHelper builds its Rust part with cargo while CMake
+          # builds Telegram, for the win7 x86/x64 targets and ARM64 with
+          # -Z build-std: pin the toolchain prepare.py installed with rust-src.
+          $rust = Join-Path $env:GITHUB_WORKSPACE '..\ThirdParty\rust'
+          if (-not (Test-Path (Join-Path $rust 'cargo\bin\cargo.exe'))) {
+            throw "prepare.py did not install the Rust toolchain in $rust"
+          }
+          $rust = (Resolve-Path $rust).Path
+          $cargo = Join-Path $rust 'cargo\bin\cargo.exe'
+          $env:RUSTUP_HOME = Join-Path $rust 'rustup'
+          $env:CARGO_HOME = Join-Path $rust 'cargo'
+          & $cargo --version
+          if ($LASTEXITCODE -ne 0) { throw 'The prepared cargo does not run' }
+          $components = & (Join-Path $rust 'cargo\bin\rustup.exe') component list --installed
+          if ($LASTEXITCODE -ne 0 -or -not ($components -match '^rust-src')) {
+            throw 'The prepared Rust toolchain has no rust-src for the widget helper'
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value ('TDESKTOP_CARGO=' + ($cargo -replace '\\', '/'))
 
       - name: NuGet sources
         shell: pwsh
@@ -439,11 +592,38 @@ jobs:
           & $nuget sources Add -Source https://api.nuget.org/v3/index.json 2>&1 | Out-Null
           exit 0
 
-      - name: Build, sign and package Windows artifacts
+      # Cargo runs third-party build scripts here, so no signing key is in this step.
+      - name: Build AyuGram, Packer and the widget helper for Windows
         shell: pwsh
         env:
           TDESKTOP_API_ID: ${{ secrets.TDESKTOP_API_ID }}
           TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Platform = '${{ matrix.platform }}'
+          $env:QT = '6.12.0'
+          $release = Join-Path $env:GITHUB_WORKSPACE 'out\Release'
+          if (-not $env:TDESKTOP_CARGO) { throw 'The prepared cargo was not recorded' }
+          cmake -S . -B out -G '${{ matrix.cmake_generator }}' -A '${{ matrix.cmake_arch }}' `
+            -DDESKTOP_APP_SPECIAL_TARGET='${{ matrix.target }}' `
+            -DDESKTOP_APP_DISABLE_AUTOUPDATE=OFF `
+            -DDESKTOP_APP_ENABLE_LTO=ON `
+            "-DTDESKTOP_CARGO=$env:TDESKTOP_CARGO" `
+            "-DTDESKTOP_API_ID=$env:TDESKTOP_API_ID" `
+            "-DTDESKTOP_API_HASH=$env:TDESKTOP_API_HASH"
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed' }
+          cmake --build out --config Release --target Telegram Packer --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'The Windows build failed' }
+          if (-not (Test-Path (Join-Path $release 'AyuGram.exe'))) { throw 'AyuGram.exe was not built' }
+          if (-not (Test-Path (Join-Path $release 'Updater.exe'))) { throw 'Updater.exe was not built' }
+          # AyuGram.exe looks for the helper in modules\<arch> next to itself.
+          $helperFolder = 'modules\${{ matrix.platform }}'
+          $helper = Join-Path $release ($helperFolder + '\TelegramWidgetHelper.exe')
+          if (-not (Test-Path $helper)) { throw 'TelegramWidgetHelper.exe was not built' }
+
+      - name: Sign and package Windows artifacts
+        shell: pwsh
+        env:
           AYUGRAM_UPDATE_RELEASE_PRIVATE_KEY: ${{ secrets.AYUGRAM_UPDATE_RELEASE_PRIVATE_KEY }}
           AYUGRAM_UPDATE_SECONDARY_PRIVATE_KEY: ${{ secrets.AYUGRAM_UPDATE_SECONDARY_PRIVATE_KEY }}
           AYUGRAM_WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.AYUGRAM_WINDOWS_SIGNING_PFX_BASE64 }}
@@ -451,7 +631,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:Platform = '${{ matrix.platform }}'
-          $env:QT = '6.11.2'
+          $env:QT = '6.12.0'
           $version = '${{ needs.preflight.outputs.version_string }}'
           $versionFull = '${{ needs.preflight.outputs.version_full }}'
           $suffix = '${{ needs.preflight.outputs.suffix }}'
@@ -468,28 +648,27 @@ jobs:
             & $cleanup
             throw
           }
-
-          cmake -S . -B out -G '${{ matrix.cmake_generator }}' -A '${{ matrix.cmake_arch }}' `
-            -DDESKTOP_APP_SPECIAL_TARGET='${{ matrix.target }}' `
-            -DDESKTOP_APP_DISABLE_AUTOUPDATE=OFF `
-            -DDESKTOP_APP_ENABLE_LTO=ON `
-            "-DTDESKTOP_API_ID=$env:TDESKTOP_API_ID" `
-            "-DTDESKTOP_API_HASH=$env:TDESKTOP_API_HASH"
-          cmake --build out --config Release --target Telegram Packer --parallel
-          if (-not (Test-Path (Join-Path $release 'AyuGram.exe'))) { throw 'AyuGram.exe was not built' }
-          if (-not (Test-Path (Join-Path $release 'Updater.exe'))) { throw 'Updater.exe was not built' }
+          $helperFolder = 'modules\${{ matrix.platform }}'
+          $helper = Join-Path $release ($helperFolder + '\TelegramWidgetHelper.exe')
+          if (-not (Test-Path $helper)) { throw 'TelegramWidgetHelper.exe was not built' }
 
           if ('${{ needs.preflight.outputs.windows_signed }}' -eq '1') {
             [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:AYUGRAM_WINDOWS_SIGNING_PFX_BASE64))
             $signtool = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin') -Filter signtool.exe -Recurse | Sort-Object FullName | Select-Object -Last 1
             if (-not $signtool) { throw 'signtool.exe was not found' }
-            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:AYUGRAM_WINDOWS_SIGNING_PFX_PASSWORD /tr http://timestamp.digicert.com /td SHA256 (Join-Path $release 'AyuGram.exe') (Join-Path $release 'Updater.exe')
+            # The helper digest AyuGram.exe pins leaves the certificate table out, signing keeps it valid.
+            $signed = @((Join-Path $release 'AyuGram.exe'), (Join-Path $release 'Updater.exe'), $helper)
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:AYUGRAM_WINDOWS_SIGNING_PFX_PASSWORD /tr http://timestamp.digicert.com /td SHA256 @signed
             if ($LASTEXITCODE -ne 0) { throw 'Windows code signing failed' }
-            & $signtool.FullName verify /pa /all (Join-Path $release 'AyuGram.exe')
-            if ($LASTEXITCODE -ne 0) { throw 'AyuGram.exe signature verification failed' }
+            foreach ($file in $signed) {
+              & $signtool.FullName verify /pa /all $file
+              if ($LASTEXITCODE -ne 0) { throw "$file signature verification failed" }
+            }
           } else {
             Write-Host '::notice::Windows signing material is absent: publishing an unsigned Windows build.'
           }
+          python Telegram/build/check_widget_helper_identity.py --kind authenticode --build-dir out --helper $helper
+          if ($LASTEXITCODE -ne 0) { throw 'TelegramWidgetHelper.exe does not match the identity AyuGram.exe was built with' }
 
           $setupBase = 'td-setup-win-${{ matrix.feed_platform }}-' + $version + $suffix
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
@@ -514,6 +693,8 @@ jobs:
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item (Join-Path $release 'AyuGram.exe') $stage
           Copy-Item (Join-Path $release 'Updater.exe') $stage
+          New-Item -ItemType Directory -Force (Join-Path $stage $helperFolder) | Out-Null
+          Copy-Item $helper (Join-Path $stage $helperFolder)
           if ('${{ matrix.target }}' -ne 'winarm') {
             $module = Join-Path $release ('modules\${{ matrix.platform }}\d3d\d3dcompiler_47.dll')
             New-Item -ItemType Directory -Force (Join-Path $stage 'modules\${{ matrix.platform }}\d3d') | Out-Null
@@ -606,7 +787,12 @@ jobs:
             -v "$RUNNER_TEMP/ayugram-ccache:/var/cache/ccache" \
             tdesktop:centos_env bash -lc '
               set -euo pipefail
+              # The image ships the Rust toolchain in /opt/rust, TelegramWidgetHelper
+              # builds its Rust part with that cargo while CMake builds Telegram.
+              cargo="$(command -v cargo)"
+              "$cargo" --version
               cmake -S /usr/src/tdesktop -B /usr/src/tdesktop/out -G "Ninja Multi-Config" \
+                -DTDESKTOP_CARGO="$cargo" \
                 -DDESKTOP_APP_SPECIAL_TARGET=linux \
                 -DDESKTOP_APP_USE_PACKAGED=ON \
                 -DDESKTOP_APP_DISABLE_AUTOUPDATE=OFF \
@@ -618,6 +804,7 @@ jobs:
           test -x out/Release/AyuGram
           test -x out/Release/Updater
           test -x out/Release/Packer
+          test -x out/Release/TelegramHelpers/TelegramWidgetHelper
 
       - name: Package Linux artifacts
         shell: bash
@@ -642,6 +829,13 @@ jobs:
           mkdir -p "$stage"
           cp "$release/AyuGram" "$stage/"
           cp "$release/Updater" "$stage/"
+          # AyuGram pins the SHA-256 of TelegramHelpers/TelegramWidgetHelper
+          # next to itself: copied byte for byte, never stripped again.
+          mkdir -p "$stage/TelegramHelpers"
+          cp -p "$release/TelegramHelpers/TelegramWidgetHelper" "$stage/TelegramHelpers/"
+          python3 Telegram/build/check_widget_helper_identity.py \
+            --kind sha256 --build-dir out \
+            --helper "$stage/TelegramHelpers/TelegramWidgetHelper"
           setup="$artifact/td-setup-linux-x64-${version}${suffix}.tar.xz"
           portable="$artifact/td-portable-linux-x64-${version}${suffix}.tar.xz"
           tar -cJf "$setup" -C "${stage%/AyuGram}" AyuGram

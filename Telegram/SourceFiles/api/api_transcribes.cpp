@@ -7,8 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "api/api_transcribes.h"
 
-#include "apiwrap.h"
 #include "api/api_text_entities.h"
+#include "apiwrap.h"
 #include "ayu/features/stt/stt_transcribe_provider.h"
 #include "base/weak_ptr.h"
 #include "data/data_channel.h"
@@ -19,22 +19,78 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "history/history_item_helpers.h"
 #include "lang/lang_keys.h"
+#include "main/main_account.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
+#include "settings/sections/settings_dictation.h"
+#include "speech/speech_settings.h"
+#include "speech/speech_transcriber.h"
 #include "spellcheck/spellcheck_types.h"
+#include "ui/layers/generic_box.h"
+#include "window/window_session_controller.h"
 
 namespace Api {
 namespace {
 
+constexpr auto kShownTextLimit = 0x8000; // Ui::Text::String parses no more
+
+// AyuGram
 constexpr auto kMaxCachedEntries = 500;
 constexpr mtpRequestId kLocalRequestId = -1;
+
+[[nodiscard]] DocumentData *ItemDocument(not_null<HistoryItem*> item) {
+	const auto media = item->media();
+	return media ? media->document() : nullptr;
+}
+
+[[nodiscard]] int Milliseconds(float64 seconds) {
+	return int(base::SafeRound(seconds * 1000.));
+}
+
+void AppendUnits(
+		Transcribes::Entry &entry,
+		const std::vector<Speech::Transcriber::Unit> &units) {
+	for (const auto &unit : units) {
+		if (!entry.result.isEmpty() && !unit.join) {
+			entry.result.append(QChar(' '));
+		}
+		const auto from = int(entry.result.size());
+		entry.result.append(unit.text);
+		entry.units.push_back({
+			.from = from,
+			.till = int(entry.result.size()),
+			.startMs = Milliseconds(unit.start),
+			.endMs = Milliseconds(unit.end),
+		});
+	}
+}
+
+void ShowDictationSettings(not_null<HistoryItem*> item) {
+	const auto peer = item->history()->peer;
+	if (const auto window = peer->session().tryResolveWindow(peer)) {
+		window->show(Box(Settings::DictationBox, window->uiShow()));
+	}
+}
 
 } // namespace
 
 Transcribes::Transcribes(not_null<ApiWrap*> api)
 : _session(&api->session())
 , _api(&api->instance()) {
+	crl::on_main(_session, [=] {
+		Speech::VoiceOnDeviceValue(
+			_session
+		) | rpl::on_next([=](bool onDevice) {
+			setOnDevice(onDevice);
+		}, _session->lifetime());
+
+		_session->account().sessionChanges(
+		) | rpl::on_next([=] {
+			_localId = FullMsgId();
+			_local = nullptr;
+		}, _session->lifetime());
+	});
 }
 
 Transcribes::~Transcribes() {
@@ -42,29 +98,23 @@ Transcribes::~Transcribes() {
 }
 
 bool Transcribes::isRated(not_null<HistoryItem*> item) const {
-	const auto fullId = item->fullId();
-	for (const auto &[transcribeId, id] : _ids) {
-		if (id == fullId) {
-			return _session->settings().isTranscriptionRated(transcribeId);
-		}
-	}
-	return false;
+	const auto transcriptionId = entry(item).transcriptionId;
+	return transcriptionId
+		&& _session->settings().isTranscriptionRated(transcriptionId);
 }
 
 void Transcribes::rate(not_null<HistoryItem*> item, bool isGood) {
-	const auto fullId = item->fullId();
-	for (const auto &[transcribeId, id] : _ids) {
-		if (id == fullId) {
-			_api.request(MTPmessages_RateTranscribedAudio(
-				item->history()->peer->input(),
-				MTP_int(item->id),
-				MTP_long(transcribeId),
-				MTP_bool(isGood))).send();
-			_session->settings().markTranscriptionAsRated(transcribeId);
-			_session->saveSettings();
-			return;
-		}
+	const auto transcriptionId = entry(item).transcriptionId;
+	if (!transcriptionId) {
+		return;
 	}
+	_api.request(MTPmessages_RateTranscribedAudio(
+		item->history()->peer->input(),
+		MTP_int(item->id),
+		MTP_long(transcriptionId),
+		MTP_bool(isGood))).send();
+	_session->settings().markTranscriptionAsRated(transcriptionId);
+	_session->saveSettings();
 }
 
 bool Transcribes::freeFor(not_null<HistoryItem*> item) const {
@@ -117,7 +167,16 @@ void Transcribes::toggle(not_null<HistoryItem*> item) {
 	const auto id = item->fullId();
 	auto i = _map.find(id);
 	if (i == _map.end()) {
-		load(item);
+		// AyuGram: local AyuGram STT in load() goes before on-device.
+		if (onDevice(item) && !Ayu::STT::ShouldTranscribeLocally(item)) {
+			transcribeLocally(item);
+		} else {
+			load(item);
+		}
+		_session->data().requestItemResize(item);
+	} else if (i->second.local
+		&& (i->second.pending || i->second.result.isEmpty())) {
+		forget(id);
 		_session->data().requestItemResize(item);
 	} else if (!i->second.requestId) {
 		i->second.shown = !i->second.shown;
@@ -154,6 +213,14 @@ const Transcribes::Entry &Transcribes::entry(
 	return (i != _map.end()) ? i->second : empty;
 }
 
+bool Transcribes::onDevice(not_null<HistoryItem*> item) const {
+	if (!_onDevice) {
+		return false;
+	}
+	const auto document = ItemDocument(item);
+	return document && document->isVoiceMessage();
+}
+
 const SummaryEntry &Transcribes::summary(
 		not_null<const HistoryItem*> item) const {
 	static const auto empty = SummaryEntry();
@@ -187,19 +254,24 @@ Transcribes::Entry &Transcribes::mapEntry(FullMsgId id) {
 	if (i != _map.end()) {
 		return i->second;
 	}
-	_mapOrder.push_back(id);
-	while (_map.size() >= kMaxCachedEntries && !_mapOrder.empty()) {
+	// Ids of entries removed by forget() or localFinished() stay queued.
+	_mapOrder.erase(
+		ranges::remove_if(_mapOrder, [&](FullMsgId queued) {
+			return !_map.contains(queued);
+		}),
+		end(_mapOrder));
+	auto left = _mapOrder.size();
+	while (_map.size() >= kMaxCachedEntries && left--) {
 		const auto oldest = _mapOrder.front();
 		_mapOrder.pop_front();
-		_map.erase(oldest);
-		for (auto j = _ids.begin(); j != _ids.end();) {
-			if (j->second == oldest) {
-				j = _ids.erase(j);
-			} else {
-				++j;
-			}
+		if (oldest == _localId) {
+			// Don't interrupt the running on-device transcription.
+			_mapOrder.push_back(oldest);
+		} else {
+			forget(oldest);
 		}
 	}
+	_mapOrder.push_back(id);
 	return _map.emplace(id).first->second;
 }
 
@@ -233,6 +305,7 @@ void Transcribes::load(not_null<HistoryItem*> item) {
 	};
 	const auto id = item->fullId();
 	if (Ayu::STT::ShouldTranscribeLocally(item)) {
+		const auto document = ItemDocument(item);
 		auto &entry = mapEntry(id);
 		if (++_localGeneration == 0) {
 			++_localGeneration;
@@ -243,6 +316,7 @@ void Transcribes::load(not_null<HistoryItem*> item) {
 		entry.shown = true;
 		entry.failed = false;
 		entry.pending = false;
+		entry.round = document && document->isVideoMessage();
 		toggleRound(item, entry);
 		_session->data().requestItemResize(item);
 
@@ -261,7 +335,7 @@ void Transcribes::load(not_null<HistoryItem*> item) {
 			}
 			auto &entry = i->second;
 			entry.requestId = 0;
-			entry.localGeneration = 0;
+			// localGeneration stays, it marks the AyuGram STT result.
 			entry.pending = false;
 			entry.failed = text.isEmpty();
 			entry.result = text;
@@ -298,7 +372,8 @@ void Transcribes::load(not_null<HistoryItem*> item) {
 		entry.requestId = 0;
 		entry.pending = data.is_pending();
 		entry.result = qs(data.vtext());
-		_ids.emplace(data.vtranscription_id().v, id);
+		entry.transcriptionId = data.vtranscription_id().v;
+		_ids.emplace(entry.transcriptionId, id);
 		if (const auto item = _session->data().message(id)) {
 			toggleRound(item, entry);
 			_session->data().requestItemResize(item);
@@ -316,11 +391,115 @@ void Transcribes::load(not_null<HistoryItem*> item) {
 			_session->data().requestItemResize(item);
 		}
 	}).send();
+	const auto document = ItemDocument(item);
 	auto &entry = mapEntry(id);
 	entry.requestId = requestId;
 	entry.shown = true;
 	entry.failed = false;
 	entry.pending = false;
+	entry.round = document && document->isVideoMessage();
+}
+
+void Transcribes::transcribeLocally(not_null<HistoryItem*> item) {
+	if (!item->isHistoryEntry() || item->isLocal()) {
+		return;
+	} else if (const auto previous = _localId) {
+		forget(previous);
+		requestResize(previous);
+	}
+	const auto id = item->fullId();
+	auto &entry = mapEntry(id);
+	entry.shown = true;
+	entry.pending = true;
+	entry.local = true;
+	_localId = id;
+	_local = std::make_unique<Speech::Transcriber>(
+		ItemDocument(item),
+		id,
+		[=](std::vector<Speech::Transcriber::Unit> units) {
+			auto &entry = mapEntry(id);
+			const auto shown = (entry.result.size() < kShownTextLimit);
+			AppendUnits(entry, units);
+			if (shown) {
+				requestResize(id);
+			}
+		},
+		[=](Speech::TranscriptionResult result) {
+			localFinished(id, result);
+		});
+	_local->start();
+}
+
+void Transcribes::localFinished(
+		FullMsgId id,
+		Speech::TranscriptionResult result) {
+	using Result = Speech::TranscriptionResult;
+	_localId = FullMsgId();
+	_local = nullptr;
+	auto &entry = mapEntry(id);
+	entry.pending = false;
+	if (result == Result::Done) {
+		entry.unrecognized = entry.result.isEmpty();
+	} else if (result == Result::TooLong) {
+		entry.failed = true;
+		entry.toolong = true;
+	} else {
+		_map.remove(id);
+	}
+	if (const auto item = _session->data().message(id)) {
+		_session->data().requestItemResize(item);
+		if (result == Result::Unavailable) {
+			ShowDictationSettings(item);
+		}
+	}
+}
+
+void Transcribes::setOnDevice(bool onDevice) {
+	if (_onDevice == onDevice) {
+		return;
+	}
+	_onDevice = onDevice;
+	auto forgotten = std::vector<FullMsgId>();
+	for (const auto &[id, entry] : _map) {
+		if (!entry.round
+			&& !entry.localGeneration // AyuGram: keep AyuGram STT entries.
+			&& entry.local != onDevice) {
+			forgotten.push_back(id);
+		}
+	}
+	for (const auto &id : forgotten) {
+		forget(id);
+	}
+	if (_session->premium()) {
+		for (const auto &id : forgotten) {
+			requestResize(id);
+		}
+	} else {
+		_session->data().requestVoiceMessagesResize();
+	}
+}
+
+void Transcribes::forget(FullMsgId id) {
+	const auto entry = _map.take(id);
+	if (!entry) {
+		return;
+	} else if (entry->requestId
+		&& entry->requestId != kLocalRequestId) { // AyuGram
+		_api.request(entry->requestId).cancel();
+	}
+	if (entry->transcriptionId) {
+		_ids.remove(entry->transcriptionId);
+	}
+	if (_localId == id) {
+		_localId = FullMsgId();
+		_local = nullptr;
+	}
+}
+
+void Transcribes::requestResize(FullMsgId id) {
+	if (const auto item = _session->data().message(id)) {
+		_session->data().requestItemResize(item);
+	}
 }
 
 void Transcribes::summarize(not_null<HistoryItem*> item) {

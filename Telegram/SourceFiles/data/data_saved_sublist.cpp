@@ -27,6 +27,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
 
+// AyuGram includes
+#include "ayu/ayu_settings.h"
+
+
 namespace Data {
 namespace {
 
@@ -74,7 +78,10 @@ void SavedSublist::apply(const SublistReadTillUpdate &update) {
 	if (update.out) {
 		setOutboxReadTill(update.readTillId);
 		return;
-	} else if (update.readTillId >= _inboxReadTillId) {
+	}
+	// AyuGram
+	_readTillNotSent.sent(update.readTillId);
+	if (update.readTillId >= _inboxReadTillId) {
 		setInboxReadTill(
 			update.readTillId,
 			ComputeUnreadCountLocally(
@@ -293,6 +300,15 @@ void SavedSublist::setRestorePinnedWhenNonEmpty(bool restore) {
 
 void SavedSublist::readTillEnd() {
 	readTill(_lastKnownServerMessageId);
+}
+
+// AyuGram
+void SavedSublist::readTillEndPassthrough() {
+	if (!parentChat() || !IsServerMsgId(_lastKnownServerMessageId)) {
+		return;
+	}
+	readTill(_lastKnownServerMessageId);
+	sendReadTillRequest(true);
 }
 
 bool SavedSublist::buildFromData(not_null<Viewer*> viewer) {
@@ -619,7 +635,13 @@ void SavedSublist::readTill(
 		owner().histories().changeSublistUnreadMark(this, false);
 	}
 	const auto was = computeInboxReadTillFull();
-	const auto now = tillId;
+	// AyuGram
+	const auto flushNotSent = _readTillNotSent
+		&& (!_readRequestId || (_sentReadTill < _readTillNotSent.till()))
+		&& readRequestsAllowed();
+	const auto now = flushNotSent
+		? std::max(was, _readTillNotSent.with(tillId))
+		: tillId;
 	if (now < was) {
 		return;
 	}
@@ -634,9 +656,11 @@ void SavedSublist::readTill(
 		_inboxReadTillId);
 	const auto fast = (tillIdItem && tillIdItem->out())
 		|| !unreadCount.has_value();
-	if (was < now || (fast && now == was)) {
+	if (flushNotSent || was < now || (fast && now == was)) {
 		setInboxReadTill(now, unreadCount);
-		if (!_readRequestTimer.isActive()) {
+		if (flushNotSent) {
+			_readRequestTimer.callOnce(0);
+		} else if (!_readRequestTimer.isActive()) {
 			_readRequestTimer.callOnce(fast ? 0 : kReadRequestTimeout);
 		} else if (fast && _readRequestTimer.remainingTime() > 0) {
 			_readRequestTimer.callOnce(0);
@@ -645,7 +669,7 @@ void SavedSublist::readTill(
 	Core::App().notifications().clearIncomingFromSublist(this);
 }
 
-void SavedSublist::sendReadTillRequest() {
+void SavedSublist::sendReadTillRequest(bool passthrough) {
 	const auto parentChat = _parent->parentChat();
 	if (!parentChat) {
 		return;
@@ -656,15 +680,32 @@ void SavedSublist::sendReadTillRequest() {
 	const auto api = &_parent->session().api();
 	api->request(base::take(_readRequestId)).cancel();
 
-	_sentReadTill = computeInboxReadTillFull();
+	// AyuGram
+	const auto readTill = computeInboxReadTillFull();
+	if (!passthrough && !readRequestsAllowed()) {
+		_readTillNotSent.add(readTill);
+		return;
+	}
+
+	_sentReadTill = readTill;
 	_readRequestId = api->request(MTPmessages_ReadSavedHistory(
 		parentChat->input(),
 		sublistPeer()->input(),
-		MTP_int(_sentReadTill.bare)
+		MTP_int(readTill.bare)
 	)).done(crl::guard(this, [=] {
+		_readTillNotSent.sent(readTill);
 		_readRequestId = 0;
 		reloadUnreadCountIfNeeded();
+	})).fail(crl::guard(this, [=] {
+		_readTillNotSent.sent(readTill);
+		_readRequestId = 0;
 	})).send();
+}
+
+// AyuGram
+bool SavedSublist::readRequestsAllowed() const {
+	const auto &ghost = AyuSettings::ghost(&session());
+	return ghost.shouldSendReadMessages(sublistPeer());
 }
 
 void SavedSublist::reloadUnreadCountIfNeeded() {

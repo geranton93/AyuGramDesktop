@@ -20,6 +20,11 @@ namespace Main {
 class Session;
 } // namespace Main
 
+namespace Speech {
+class Transcriber;
+enum class TranscriptionResult : uchar;
+} // namespace Speech
+
 namespace Api {
 
 struct SummaryEntry {
@@ -36,19 +41,31 @@ public:
 	explicit Transcribes(not_null<ApiWrap*> api);
 	~Transcribes();
 
+	struct Unit {
+		int from = 0;
+		int till = 0;
+		int startMs = 0;
+		int endMs = 0;
+	};
 	struct Entry {
 		QString result;
+		std::vector<Unit> units;
+		uint64 transcriptionId = 0;
 		bool shown = false;
 		bool failed = false;
 		bool toolong = false;
 		bool pending = false;
 		bool roundview = false;
+		bool round = false;
+		bool local = false;
+		bool unrecognized = false;
 		mtpRequestId requestId = 0;
-		uint64 localGeneration = 0;
+		uint64 localGeneration = 0; // AyuGram: set for AyuGram STT entries.
 	};
 
 	void toggle(not_null<HistoryItem*> item);
 	[[nodiscard]] const Entry &entry(not_null<HistoryItem*> item) const;
+	[[nodiscard]] bool onDevice(not_null<HistoryItem*> item) const;
 
 	void toggleSummary(not_null<HistoryItem*> item);
 	[[nodiscard]] const SummaryEntry &summary(
@@ -68,6 +85,11 @@ public:
 
 private:
 	void load(not_null<HistoryItem*> item);
+	void transcribeLocally(not_null<HistoryItem*> item);
+	void localFinished(FullMsgId id, Speech::TranscriptionResult result);
+	void setOnDevice(bool onDevice);
+	void forget(FullMsgId id);
+	void requestResize(FullMsgId id);
 	void summarize(not_null<HistoryItem*> item);
 
 	Entry &mapEntry(FullMsgId id);
@@ -82,6 +104,9 @@ private:
 
 	base::flat_map<FullMsgId, Entry> _map;
 	base::flat_map<uint64, FullMsgId> _ids;
+	std::unique_ptr<Speech::Transcriber> _local;
+	FullMsgId _localId;
+	bool _onDevice = false;
 	std::deque<FullMsgId> _mapOrder;
 	uint64 _localGeneration = 0;
 
