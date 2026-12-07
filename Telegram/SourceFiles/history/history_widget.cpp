@@ -1022,6 +1022,7 @@ HistoryWidget::HistoryWidget(
 	) | rpl::on_next([=] {
 		refreshSendGiftToggle();
 		refreshAttachBotsMenu();
+		updateNotifyControls();
 		updateHistoryGeometry();
 		updateControlsVisibility();
 		updateControlsGeometry();
