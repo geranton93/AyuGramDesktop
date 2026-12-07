@@ -1968,6 +1968,13 @@ void FillContextMenuItems(
 			}
 		}, &st::menuIconTranslate);
 	}
+	if (request.overSelection && view) {
+		AyuUi::AddCreateFilterAction(
+			result,
+			list->controller(),
+			item,
+			list->getSelectedText().rich.text);
+	}
 
 	AddTopMessageActions(result, request, list);
 	if (lnkPhoto && request.selectedItems.empty()) {
