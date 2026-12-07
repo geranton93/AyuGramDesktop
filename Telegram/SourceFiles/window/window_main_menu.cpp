@@ -835,6 +835,7 @@ void MainMenu::setupMenu() {
 		}
 
 		const auto session = &controller->session();
+		if (settings.showMoneyInDrawer())
 		addBadgedAction(
 			tr::lng_wallet_menu(),
 			{ &st::walletMenuIcon },

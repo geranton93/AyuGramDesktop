@@ -16,6 +16,7 @@
 #include "ayu/ui/settings/settings_ayu_utils.h"
 #include "ayu/ui/settings/settings_main.h"
 #include "inline_bots/bot_attach_web_view.h"
+#include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common.h"
@@ -25,6 +26,7 @@
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
+#include "styles/style_wallet.h"
 #include "ui/painter.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/padding_wrap.h"
@@ -346,6 +348,15 @@ void BuildDrawerElements(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.setter = &AyuSettings::setShowSReadToggleInDrawer,
 		.icon = { &st::ayuSReadMenuIcon },
 	});
+	if (controller && controller->session().appConfig().walletAvailable()) {
+		ayu.addSettingToggle({
+			.id = u"ayu/showMoneyInDrawer"_q,
+			.title = tr::lng_wallet_menu(),
+			.getter = &AyuSettings::showMoneyInDrawer,
+			.setter = &AyuSettings::setShowMoneyInDrawer,
+			.icon = { &st::walletMenuIcon },
+		});
+	}
 	ayu.addSettingToggle({
 		.id = u"ayu/showNightModeToggleInDrawer"_q,
 		.title = tr::lng_menu_night_mode(),
