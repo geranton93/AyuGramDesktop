@@ -366,6 +366,9 @@ void NewsFeed::requestAds(Fn<void(Data::SponsoredForNews&&)> done) {
 		|| !_query.isEmpty()
 		|| AyuSettings::getInstance().disableAds()) { // AyuGram
 		return;
+	} else if (AyuSettings::getInstance().disableAds()) {
+		_adsFinished = true;
+		return;
 	}
 	using Flag = MTPfeed_getSponsoredMessages::Flag;
 	_adsRequestId = _api.request(MTPfeed_GetSponsoredMessages(
