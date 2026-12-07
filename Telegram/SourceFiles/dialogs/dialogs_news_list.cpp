@@ -64,6 +64,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/features/filters/filters_cache_controller.h"
+#include "ayu/features/filters/filters_controller.h"
 
 
 namespace Dialogs {
@@ -417,6 +419,14 @@ void NewsList::subscribeToUpdates() {
 	owner->itemRemoved(
 	) | rpl::on_next([=](not_null<const HistoryItem*> item) {
 		removeItem(item);
+	}, _dataLifetime);
+
+	FiltersCacheController::updates(
+	) | rpl::on_next([=] {
+		mutate([&] {
+			removeFiltered();
+			restoreUnfiltered();
+		});
 	}, _dataLifetime);
 
 	using PeerFlag = Data::PeerUpdate::Flag;
@@ -908,7 +918,7 @@ void NewsList::dismissOffer() {
 }
 
 Ui::NewsRow *NewsList::addItem(not_null<HistoryItem*> item) {
-	if (!IsNewsPost(item)) {
+	if (!IsNewsPost(item) || !passesFilters(item)) {
 		return nullptr;
 	}
 	const auto known = _byItem.find(item);
@@ -942,7 +952,8 @@ bool NewsList::addGroupMembers(
 	for (const auto &member : group->items) {
 		if (member != removed
 			&& !_byItem.contains(member)
-			&& IsNewsPost(member)) {
+			&& IsNewsPost(member)
+			&& passesFilters(member)) {
 			addMember(row, member);
 			added = true;
 		}
@@ -1031,6 +1042,7 @@ void NewsList::refreshItemId(not_null<HistoryItem*> item) {
 }
 
 void NewsList::removeItem(not_null<const HistoryItem*> item) {
+	_filteredOut.remove(item);
 	_pendingLive.erase(
 		ranges::remove(_pendingLive, item),
 		end(_pendingLive));
@@ -1082,6 +1094,7 @@ void NewsList::applyRefresh() {
 	const auto collecting = collectingOffer();
 	const auto target = collecting ? offerTarget() : QString();
 	mutate([&] {
+		removeFiltered();
 		for (const auto &row : base::take(_dirtyRows)) {
 			const auto grown = addGroupMembers(row);
 			row->invalidate();
@@ -1095,6 +1108,47 @@ void NewsList::applyRefresh() {
 			}
 		}
 	});
+}
+
+void NewsList::removeFiltered() {
+	auto filtered = std::vector<not_null<const HistoryItem*>>();
+	for (const auto &[item, row] : _byItem) {
+		const auto raw = const_cast<HistoryItem*>(item.get());
+		if (FiltersController::filtered(raw)) {
+			filtered.push_back(item);
+		}
+	}
+	for (const auto &item : filtered) {
+		removeItem(item);
+		if (_type == Api::NewsFeedType::Added) {
+			_filteredOut.emplace(item);
+		}
+	}
+}
+
+bool NewsList::passesFilters(not_null<HistoryItem*> item) {
+	if (!FiltersController::filtered(item)) {
+		return true;
+	} else if (_type == Api::NewsFeedType::Added) {
+		_filteredOut.emplace(item);
+	}
+	return false;
+}
+
+void NewsList::restoreUnfiltered() {
+	auto restored = std::vector<not_null<HistoryItem*>>();
+	for (const auto &item : _filteredOut) {
+		const auto raw = const_cast<HistoryItem*>(item.get());
+		if (!FiltersController::filtered(raw)) {
+			restored.push_back(raw);
+		}
+	}
+	for (const auto &item : restored) {
+		_filteredOut.remove(item);
+		if (const auto row = addItem(item)) {
+			placeRow(row);
+		}
+	}
 }
 
 void NewsList::refreshPeer(not_null<PeerData*> peer) {
@@ -1236,6 +1290,8 @@ void NewsList::resetData() {
 	_readMetrics = nullptr;
 	_readMetricsQueued = false;
 	_timeTimer.cancel();
+	_pendingLive.clear();
+	_filteredOut.clear();
 	releaseDislikes();
 	_hidden.clear();
 	_dirtyRows.clear();
