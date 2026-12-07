@@ -1233,6 +1233,12 @@ void AyuSettings::setDisableGreetingSticker(bool val) {
 	save();
 }
 
+void AyuSettings::setAutoRunWidgets(bool val) {
+	if (_autoRunWidgets.current() == val) return;
+	_autoRunWidgets = val;
+	save();
+}
+
 void AyuSettings::setShowPeerId(PeerIdDisplay val) {
 	if (_showPeerId.current() == val) return;
 	_showPeerId = val;
@@ -1483,6 +1489,7 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"channelBottomButton", s._channelBottomButton.current()},
 		{"quickAdminShortcuts", s._quickAdminShortcuts.current()},
 		{"disableGreetingSticker", s._disableGreetingSticker.current()},
+		{"autoRunWidgets", s._autoRunWidgets.current()},
 		{"showPeerId", s._showPeerId.current()},
 		{"showMessageSeconds", s._showMessageSeconds.current()},
 		{"showMessageShot", s._showMessageShot.current()},
@@ -1660,6 +1667,7 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._channelBottomButton = j.value("channelBottomButton", defaults._channelBottomButton.current());
 	s._quickAdminShortcuts = j.value("quickAdminShortcuts", defaults._quickAdminShortcuts.current());
 	s._disableGreetingSticker = j.value("disableGreetingSticker", defaults._disableGreetingSticker.current());
+	s._autoRunWidgets = j.value("autoRunWidgets", defaults._autoRunWidgets.current());
 	s._showPeerId = j.value("showPeerId", defaults._showPeerId.current());
 	s._showMessageSeconds = j.value("showMessageSeconds", defaults._showMessageSeconds.current());
 	s._showMessageShot = j.value("showMessageShot", defaults._showMessageShot.current());
