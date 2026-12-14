@@ -1609,9 +1609,11 @@ void ChatWidget::setupComposeControls() {
 		Data::CanSendAnythingValue(_peer),
 		std::move(replyThreadChanges),
 		std::move(topicClosedChanges),
-		_composeControls->editMsgIdValue()
+		_composeControls->editMsgIdValue(),
+		_bottom->isButtonActiveValue()
 	) | rpl::map([=](
 			const Main::FreezeInfo &info,
+			auto,
 			auto,
 			auto,
 			auto,
@@ -1619,6 +1621,10 @@ void ChatWidget::setupComposeControls() {
 			auto) {
 		if (_bottom->isButtonActive()) {
 			return Controls::WriteRestriction();
+		} else if (_bottom->isMuteUnmuteHidden()) {
+			return Controls::WriteRestriction{
+				.type = Controls::WriteRestrictionType::Hidden,
+			};
 		}
 		if (info) {
 			return Controls::WriteRestriction{
@@ -4942,7 +4948,7 @@ void ChatWidget::updateControlsGeometry() {
 			_composeControls->setFieldMaxHeight(
 				st::historyComposeFieldMaxHeight);
 		}
-		if (!bottomHeight) {
+		if (!bottomHeight && !_bottom->isMuteUnmuteHidden()) {
 			bottom -= _composeControls->heightCurrent();
 		}
 	}
