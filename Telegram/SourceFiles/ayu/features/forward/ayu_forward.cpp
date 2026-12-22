@@ -22,6 +22,7 @@
 #include "data/data_peer.h"
 #include "data/data_photo.h"
 #include "data/data_session.h"
+#include "data/data_user.h"
 #include "history/history_item.h"
 #include "main/main_session.h"
 #include "storage/localimageloader.h"
@@ -92,6 +93,19 @@ void ShowForwardStartFailure(
 	crl::on_main([weakSession] {
 		if (weakSession) {
 			Ui::Toast::Show(tr::ayu_AyuForwardUnavailable(tr::now));
+		}
+	});
+}
+
+void ShowForwardSkippedMedia(
+		const base::weak_ptr<Main::Session> &weakSession,
+		int count) {
+	crl::on_main([weakSession, count] {
+		if (weakSession) {
+			Ui::Toast::Show(tr::ayu_AyuForwardSkippedMedia(
+				tr::now,
+				lt_count,
+				count));
 		}
 	});
 }
@@ -230,6 +244,10 @@ std::optional<ForwardTargetSnapshot> SnapshotForwardTarget(
 				.sessionUniqueId = current->uniqueId(),
 				.peerId = history->peer->id,
 				.slowmodeApplied = history->peer->slowmodeApplied(),
+				// FileLoadTask refuses larger files without any event.
+				.maxFileSize = (current->user()->isPremium()
+					? kFileSizePremiumLimit
+					: kFileSizeLimit),
 			};
 		}
 	});
@@ -323,10 +341,14 @@ static Ui::PreparedList prepareMedia(
 		const std::vector<ForwardItem> &items,
 		int &i,
 		std::vector<ForwardMedia> &groupMedia,
-		const AyuSync::DocumentPaths &documentPaths) {
+		const AyuSync::DocumentPaths &documentPaths,
+		bool withCaptions,
+		int &skippedMedia,
+		std::vector<TextWithTags> &lostCaptions) {
 	auto list = Ui::PreparedList();
-	const auto append = [&](const ForwardMedia &media)
+	const auto append = [&](const ForwardItem &item)
 	{
+		const auto &media = item.media;
 		auto path = QString();
 		const auto document = media.document;
 		if (document) {
@@ -339,7 +361,14 @@ static Ui::PreparedList prepareMedia(
 		}
 		auto prepared = Ui::PreparedFile(path);
 		if (prepared.path.isEmpty()) {
+			++skippedMedia;
+			if (withCaptions && !item.text.empty()) {
+				lostCaptions.push_back(item.text);
+			}
 			return;
+		}
+		if (withCaptions) {
+			prepared.caption = item.text;
 		}
 		if (document) {
 			prepared.displayName = document->name;
@@ -350,10 +379,9 @@ static Ui::PreparedList prepareMedia(
 	};
 
 	const auto &startItem = items[i];
-	const auto &media = startItem.media;
 	const auto groupId = startItem.groupId;
 
-	append(media);
+	append(startItem);
 
 	if (!groupId) {
 		return list;
@@ -365,27 +393,28 @@ static Ui::PreparedList prepareMedia(
 			break;
 		}
 		if (nextItem.media.photo || nextItem.media.document) {
-			append(nextItem.media);
+			append(nextItem);
 			i = k;
 		}
 	}
 	return list;
 }
 
-void sendMedia(
+[[nodiscard]] bool sendMedia(
 	const base::weak_ptr<Main::Session> &session,
 	const std::shared_ptr<Ui::PreparedBundle> &bundle,
 	const ForwardMedia &primaryMedia,
 	Api::MessageToSend &&message,
 	bool sendImagesAsPhotos,
-	base::weak_ptr<History> targetHistory) {
+	base::weak_ptr<History> targetHistory,
+	const Fn<bool()> &cancelled) {
 	if (const auto document = primaryMedia.document; document && document->sticker) {
-		AyuSync::sendStickerSync(
+		return AyuSync::sendStickerSync(
 			session,
 			std::move(message),
 			document->id,
-			targetHistory);
-		return;
+			targetHistory,
+			cancelled);
 	}
 
 	auto mediaType = [&]
@@ -428,13 +457,13 @@ void sendMedia(
 		file.close();
 
 		if (!failed && data.size()) {
-			AyuSync::sendVoiceSync(session,
+			return AyuSync::sendVoiceSync(session,
 								   data,
 								   primaryMedia.document->duration,
 								   mediaType == SendMediaType::Round,
 								   std::move(message),
-								   targetHistory);
-			return;
+								   targetHistory,
+								   cancelled);
 		}
 		// at least try to send it as squared-video
 	}
@@ -444,15 +473,20 @@ void sendMedia(
 		mediaType = SendMediaType::Photo;
 	}
 
+	auto result = true;
 	for (auto &group : bundle->groups) {
-		AyuSync::sendDocumentSync(
+		if (cancelled && cancelled()) {
+			return false;
+		}
+		result &= AyuSync::sendDocumentSync(
 			session,
 			group,
 			mediaType,
-			std::move(message.textWithTags),
 			message.action,
-			targetHistory);
+			targetHistory,
+			cancelled);
 	}
+	return result;
 }
 
 bool isAyuForwardNeeded(const std::vector<not_null<HistoryItem*>> &items) {
@@ -491,7 +525,8 @@ void ContinueIntelligentForward(
 		const Api::SendAction &action,
 		MessageIdsList resolvedIds,
 		Data::ForwardOptions options,
-		base::weak_ptr<History> targetHistory) {
+		base::weak_ptr<History> targetHistory,
+		Fn<void()> done) {
 	const auto weakSession = session;
 	if (!weakSession) {
 		return;
@@ -544,13 +579,14 @@ void ContinueIntelligentForward(
 		return;
 	}
 
+	auto allSent = true;
 	for (const auto &chunk : chunks) {
 		if (IsForwardStopped(weakSession, *state)) {
 			FinishForward(weakSession, state, peerId);
 			return;
 		}
 		if (chunk.isAyuForwardNeeded) {
-			forwardMessages(
+			allSent &= forwardMessages(
 				session,
 				action,
 				true,
@@ -566,12 +602,13 @@ void ContinueIntelligentForward(
 			state->sentMessages = 0;
 			state->updateBottomBar(&peerId, ForwardState::State::Sending);
 
-			AyuSync::forwardMessagesSync(
+			allSent &= AyuSync::forwardMessagesSync(
 				session,
 				chunk.itemIds,
 				action,
 				options,
-				targetHistory);
+				targetHistory,
+				[=] { return IsForwardStopped(weakSession, *state); });
 			if (IsForwardStopped(weakSession, *state)) {
 				FinishForward(weakSession, state, peerId);
 				return;
@@ -584,6 +621,9 @@ void ContinueIntelligentForward(
 		state->currentChunk++;
 	}
 
+	if (done && allSent && !IsForwardStopped(weakSession, *state)) {
+		crl::on_main(weakSession, std::move(done));
+	}
 	FinishForward(weakSession, state, peerId);
 }
 
@@ -592,7 +632,8 @@ void intelligentForward(
 		const Api::SendAction &action,
 		const MessageIdsList &itemIds,
 		Data::ForwardOptions options,
-		base::weak_ptr<History> targetHistory) {
+		base::weak_ptr<History> targetHistory,
+		Fn<void()> done) {
 	const auto weakSession = session;
 	if (!weakSession) {
 		return;
@@ -620,7 +661,7 @@ void intelligentForward(
 		resolveForwardSources(
 			session,
 			MessageIdsList(itemIds),
-			[weakSession, action, options, targetHistory](
+			[weakSession, action, options, targetHistory, done](
 					MessageIdsList resolvedIds) mutable {
 				if (resolvedIds.empty()) {
 					if (weakSession) {
@@ -634,14 +675,16 @@ void intelligentForward(
 							action,
 							resolvedIds = std::move(resolvedIds),
 							options,
-							targetHistory]() mutable {
+							targetHistory,
+							done]() mutable {
 						try {
 							ContinueIntelligentForward(
 								weakSession,
 								action,
 								std::move(resolvedIds),
 								options,
-								targetHistory);
+								targetHistory,
+								done);
 						} catch (...) {
 							ShowForwardStartFailure(weakSession);
 						}
@@ -659,7 +702,7 @@ void intelligentForward(
 	}
 }
 
-void forwardMessages(
+bool forwardMessages(
 	const base::weak_ptr<Main::Session> &session,
 	const Api::SendAction &action,
 	bool forwardState,
@@ -668,17 +711,17 @@ void forwardMessages(
 	base::weak_ptr<History> targetHistory) {
 	const auto weakSession = session;
 	if (!weakSession) {
-		return;
+		return false;
 	}
 	const auto target = SnapshotForwardTarget(session, targetHistory);
 	if (!target) {
-		return;
+		return false;
 	}
 	const auto items = SnapshotForwardItems(session, itemIds);
 	if (items.empty() || items.size() != itemIds.size()
 		|| items.size() > kMaxForwardItems) {
 		LOG(("AyuForward: refusing an invalid or oversized selection"));
-		return;
+		return false;
 	}
 	const auto peerId = target->peerId;
 	const auto stateKey = ForwardStateKey{
@@ -709,7 +752,7 @@ void forwardMessages(
 			if (!SetForwardState(stateKey, state)) {
 				LOG(("AyuForward: forward state capacity reached"));
 				ShowForwardStartFailure(weakSession);
-				return;
+				return false;
 			}
 		} else {
 			keepState = true;
@@ -719,7 +762,7 @@ void forwardMessages(
 		if (!SetForwardState(stateKey, state)) {
 			LOG(("AyuForward: forward state capacity reached"));
 			ShowForwardStartFailure(weakSession);
-			return;
+			return false;
 		}
 	}
 
@@ -730,7 +773,7 @@ void forwardMessages(
 	for (const auto &item : items) {
 		if (!weakSession) {
 			state->state = ForwardState::State::Finished;
-			return;
+			return false;
 		}
 		if (item.media.downloadable) {
 			toBeDownloaded.push_back({
@@ -760,22 +803,30 @@ void forwardMessages(
 	}
 	if (IsForwardStopped(weakSession, *state)) {
 		FinishForward(weakSession, state, peerId);
-		return;
+		return false;
 	}
 
 	state->sentMessages = 0;
 	state->updateBottomBar(&peerId, ForwardState::State::Sending);
 
+	const auto cancelled = Fn<bool()>([state, weakSession] {
+		return IsForwardStopped(weakSession, *state);
+	});
+	const auto withCaptions
+		= (options != Data::ForwardOptions::NoNamesAndCaptions);
+	auto skippedMedia = 0;
+	auto allSent = true;
+
 	for (int i = 0; i < static_cast<int>(items.size()); i++) {
 		if (!weakSession) {
 			state->state = ForwardState::State::Finished;
-			return;
+			return false;
 		}
 		const auto &item = items[i];
 
 		if (IsForwardStopped(weakSession, *state)) {
 			FinishForward(weakSession, state, peerId);
-			return;
+			return false;
 		}
 		const auto updateProgress = gsl::finally([&] {
 			if (state->stopRequested) {
@@ -801,7 +852,7 @@ void forwardMessages(
 
 			if (IsForwardStopped(weakSession, *state)) {
 				FinishForward(weakSession, state, peerId);
-				return;
+				return false;
 			}
 
 			state->updateBottomBar(&peerId, ForwardState::State::Sending);
@@ -828,25 +879,42 @@ void forwardMessages(
 		}
 
 		if (!item.media.downloadable) {
-			AyuSync::sendMessageSync(
+			allSent &= AyuSync::sendMessageSync(
 				session,
 				std::move(message),
-				targetHistory);
+				targetHistory,
+				cancelled);
 		} else {
 			if (item.media.poll) {
-				AyuSync::sendMessageSync(
+				allSent &= AyuSync::sendMessageSync(
 					session,
 					std::move(message),
-					targetHistory);
+					targetHistory,
+					cancelled);
 				continue;
 			}
 
 			std::vector<ForwardMedia> groupMedia;
+			auto lostCaptions = std::vector<TextWithTags>();
+			const auto sendLostCaptions = [&] {
+				for (auto &caption : base::take(lostCaptions)) {
+					auto text = Api::MessageToSend(message.action);
+					text.textWithTags = std::move(caption);
+					allSent &= AyuSync::sendMessageSync(
+						session,
+						std::move(text),
+						targetHistory,
+						cancelled);
+				}
+			};
 			auto preparedMedia = prepareMedia(
 				items,
 				i,
 				groupMedia,
-				documentPaths);
+				documentPaths,
+				withCaptions,
+				skippedMedia,
+				lostCaptions);
 
 			// remove not finished files
 			for (auto j = int(preparedMedia.files.size()); j != 0;) {
@@ -861,22 +929,22 @@ void forwardMessages(
 						|| !fileInfo.isFile()
 						|| fileInfo.size() < photo->size);
 				const auto incompleteDocument = document
-					&& (!AyuSync::isValidDocumentSnapshot(*document)
+					&& (document->size > target->maxFileSize
+						|| !AyuSync::isValidDocumentSnapshot(*document)
 						|| !fileInfo.isFile()
 						|| fileInfo.size() != document->size);
 				if (incompletePhoto || incompleteDocument) {
+					++skippedMedia;
+					if (!file.caption.empty()) {
+						lostCaptions.push_back(file.caption);
+					}
 					preparedMedia.files.erase(preparedMedia.files.begin() + j);
 					groupMedia.erase(groupMedia.begin() + j);
 				}
 			}
 
 			if (preparedMedia.files.empty()) {
-				if (!message.textWithTags.empty()) {
-					AyuSync::sendMessageSync(
-						session,
-						std::move(message),
-						targetHistory);
-				}
+				sendLostCaptions();
 				continue;
 			}
 
@@ -899,20 +967,26 @@ void forwardMessages(
 				std::move(groups),
 				way,
 				false);
-			sendMedia(
+			allSent &= sendMedia(
 				session,
 				bundle,
 				groupMedia.front(),
 				std::move(message),
 				way.sendImagesAsPhotos(),
-				targetHistory);
+				targetHistory,
+				cancelled);
+			sendLostCaptions();
 		}
 		// if there are grouped messages
 		// "i" is incremented in prepareMedia
 	}
+	if (skippedMedia > 0) {
+		ShowForwardSkippedMedia(weakSession, skippedMedia);
+	}
 	if (!keepState) {
 		FinishForward(weakSession, state, peerId);
 	}
+	return allSent && !cancelled() && !skippedMedia;
 }
 
 } // namespace AyuForward

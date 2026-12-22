@@ -20,6 +20,7 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QMimeDatabase>
 #include <QtCore/QFileInfo>
 
 #include <algorithm>
@@ -347,7 +348,13 @@ void CompleteDocumentDownload(
 	if (document->isVideoFile()) {
 		return GeneratedDocumentName(document, u"video_"_q, u".mp4"_q);
 	}
-	return {};
+	// Songs, images and other files may come without a file name attribute.
+	const auto suffix = QMimeDatabase().mimeTypeForName(
+		document->mimeString()).preferredSuffix();
+	return GeneratedDocumentName(
+		document,
+		u"file_"_q,
+		suffix.isEmpty() ? QString() : (u"."_q + suffix));
 }
 
 [[nodiscard]] QString NextDocumentPath(

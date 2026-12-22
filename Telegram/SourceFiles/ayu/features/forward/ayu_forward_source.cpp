@@ -338,15 +338,28 @@ private:
 					requestId,
 					result);
 			}).fail([
-					self](const MTP::Error &, mtpRequestId requestId) {
-				self->handleFailure(requestId);
+					self,
+					index,
+					sourcePeerId = lookup.sourcePeerId,
+					sourceId = lookup.sourceId](
+						const MTP::Error &,
+						mtpRequestId requestId) {
+				self->handleFailure(
+					index,
+					sourcePeerId,
+					sourceId,
+					requestId);
 			}).send();
 			const auto timeoutId = _requestTimeouts.call(
 				static_cast<crl::time>(
 					std::chrono::duration_cast<std::chrono::milliseconds>(
 						kMaxSingleForwardSourceResolutionTime).count()),
-				[self, requestId] {
-					self->handleTimeout(requestId);
+				[=] {
+					self->handleTimeout(
+						index,
+						lookup.sourcePeerId,
+						lookup.sourceId,
+						requestId);
 				});
 			_requests.emplace(requestId, timeoutId);
 		} catch (...) {
@@ -417,27 +430,55 @@ private:
 				_resolvedIds[index] = resolved->fullId();
 				pump();
 			} else {
-				markUnavailableForwardSource(
-					current,
-					ForwardSource{ sourcePeer, sourceId });
-				finish({});
+				useOriginal(index, sourcePeerId, sourceId);
 			}
 		} catch (...) {
 			finish({});
 		}
 	}
 
-	void handleFailure(mtpRequestId requestId) {
+	// The source can't be read, so send a copy of the message we have.
+	void useOriginal(
+			std::size_t index,
+			PeerId sourcePeerId,
+			MsgId sourceId,
+			bool temporary = false) {
+		if (_finished) {
+			return;
+		}
+		const auto current = _session.get();
+		if (current && !temporary) {
+			const auto channel = current->data().peer(
+				sourcePeerId)->asChannel();
+			if (channel) {
+				markUnavailableForwardSource(
+					current,
+					ForwardSource{ channel, sourceId });
+			}
+		}
+		_resolvedIds[index] = _itemIds[index];
+		pump();
+	}
+
+	void handleFailure(
+			std::size_t index,
+			PeerId sourcePeerId,
+			MsgId sourceId,
+			mtpRequestId requestId) {
 		if (!takeRequest(requestId)) {
 			return;
 		}
 		if (_inFlight) {
 			--_inFlight;
 		}
-		finish({});
+		useOriginal(index, sourcePeerId, sourceId);
 	}
 
-	void handleTimeout(mtpRequestId requestId) {
+	void handleTimeout(
+			std::size_t index,
+			PeerId sourcePeerId,
+			MsgId sourceId,
+			mtpRequestId requestId) {
 		if (!takeRequest(requestId)) {
 			return;
 		}
@@ -447,7 +488,7 @@ private:
 		if (_inFlight) {
 			--_inFlight;
 		}
-		finish({});
+		useOriginal(index, sourcePeerId, sourceId, true);
 	}
 
 	void finish(MessageIdsList result) {

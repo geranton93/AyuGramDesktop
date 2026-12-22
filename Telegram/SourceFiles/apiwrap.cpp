@@ -4260,35 +4260,57 @@ FullMsgId ApiWrap::forwardMessages(
 	const auto forwardOptions = draft.options;
 	const auto sourceSession = base::make_weak(_session);
 	const auto targetHistory = base::make_weak(action.history);
+	const auto ayuForward = fullAyuForward
+		|| AyuForward::isAyuForwardNeeded(draft.items);
+	auto ayuForwardDone = Fn<void()>();
+	if (ayuForward) {
+		// Such messages are sent at once, so nothing gets scheduled.
+		if (successCallback && !action.options.scheduled) {
+			const auto shared = std::make_shared<FnMut<void()>>(
+				std::move(successCallback));
+			ayuForwardDone = [=] {
+				if (auto callback = base::take(*shared)) {
+					callback();
+				}
+			};
+		}
+		if (sentCallback) {
+			sentCallback({});
+		}
+	}
 	if (fullAyuForward) {
 		crl::async([
 				sourceSession,
 				action,
 				itemIds,
 				forwardOptions,
-				targetHistory] {
+				targetHistory,
+				ayuForwardDone] {
 			if (!sourceSession) {
 				return;
 			}
-			AyuForward::forwardMessages(
+			const auto sent = AyuForward::forwardMessages(
 				sourceSession,
 				action,
 				false,
 				itemIds,
 				forwardOptions,
 				targetHistory);
+			if (sent && ayuForwardDone) {
+				crl::on_main(sourceSession, ayuForwardDone);
+			}
 		});
 		return {};
 	}
 
-	const auto ayuIntelligentForwardNeeded = AyuForward::isAyuForwardNeeded(draft.items);
-	if (ayuIntelligentForwardNeeded) {
+	if (ayuForward) {
 		crl::async([
 				sourceSession,
 				action,
 				itemIds,
 				forwardOptions,
-				targetHistory] {
+				targetHistory,
+				ayuForwardDone] {
 			if (!sourceSession) {
 				return;
 			}
@@ -4297,7 +4319,8 @@ FullMsgId ApiWrap::forwardMessages(
 				action,
 				itemIds,
 				forwardOptions,
-				targetHistory);
+				targetHistory,
+				ayuForwardDone);
 		});
 		return {};
 	}

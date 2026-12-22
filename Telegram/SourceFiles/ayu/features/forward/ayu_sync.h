@@ -74,25 +74,30 @@ qint64 fileSize(const QString &path);
 	const base::weak_ptr<Main::Session> &session,
 	const std::vector<DownloadItem> &items,
 	const Fn<bool()> &cancelled);
-void sendMessageSync(
+// These return true only when the server accepted the messages.
+bool sendMessageSync(
 	const base::weak_ptr<Main::Session> &session,
 	Api::MessageToSend &&message,
-	base::weak_ptr<History> targetHistory);
+	base::weak_ptr<History> targetHistory,
+	const Fn<bool()> &cancelled);
 
-void sendDocumentSync(const base::weak_ptr<Main::Session> &session,
+bool sendDocumentSync(const base::weak_ptr<Main::Session> &session,
 					  Ui::PreparedGroup &group,
 					  SendMediaType type,
-					  TextWithTags &&caption,
 					  const Api::SendAction &action,
-					  base::weak_ptr<History> targetHistory);
+					  base::weak_ptr<History> targetHistory,
+					  const Fn<bool()> &cancelled);
 
-void sendStickerSync(const base::weak_ptr<Main::Session> &session,
+bool sendStickerSync(const base::weak_ptr<Main::Session> &session,
 						 Api::MessageToSend &&message,
 						 DocumentId documentId,
-						 base::weak_ptr<History> targetHistory);
-void waitForMsgSync(
+						 base::weak_ptr<History> targetHistory,
+						 const Fn<bool()> &cancelled);
+bool waitForMsgSync(
 	const base::weak_ptr<Main::Session> &session,
-	base::weak_ptr<History> targetHistory);
+	base::weak_ptr<History> targetHistory,
+	const Fn<bool()> &cancelled,
+	std::shared_ptr<const bool> nothingSent = nullptr);
 void loadPhotoSync(
 	const base::weak_ptr<Main::Session> &session,
 	const PhotoSnapshot &photo,
@@ -103,17 +108,19 @@ void loadPhotoSync(
 	const DocumentSnapshot &document,
 	Data::FileOrigin origin,
 	const Fn<bool()> &cancelled);
-void forwardMessagesSync(const base::weak_ptr<Main::Session> &session,
+bool forwardMessagesSync(const base::weak_ptr<Main::Session> &session,
 						 const MessageIdsList &itemIds,
 						 const ApiWrap::SendAction &action,
 						 Data::ForwardOptions options,
-						 base::weak_ptr<History> targetHistory);
-void sendVoiceSync(const base::weak_ptr<Main::Session> &session,
+						 base::weak_ptr<History> targetHistory,
+						 const Fn<bool()> &cancelled);
+bool sendVoiceSync(const base::weak_ptr<Main::Session> &session,
 				   const QByteArray &data,
 				   int64_t duration,
 				   bool video,
 				   Api::MessageToSend &&message,
-				   base::weak_ptr<History> targetHistory);
+				   base::weak_ptr<History> targetHistory,
+				   const Fn<bool()> &cancelled);
 
 UploadedFile uploadFileSync(const base::weak_ptr<Main::Session> &session,
 							PeerId peerId,

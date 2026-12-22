@@ -10154,6 +10154,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_AyuForwardStatusForwarding" = "Forwarding messages";
 "ayu_AyuForwardStatusFinished" = "Done";
 "ayu_AyuForwardUnavailable" = "Forwarding is currently busy. Please try again later.";
+"ayu_AyuForwardSkippedMedia#one" = "{count} file could not be downloaded and was not sent.";
+"ayu_AyuForwardSkippedMedia#other" = "{count} files could not be downloaded and were not sent.";
 "ayu_AyuForwardStatusSentCount" = "sent {count1} of {count2}";
 "ayu_AyuForwardStatusChunkCount" = "chunk {count1} of {count2}";
 "ayu_CreationDateUserApproximately" = "**{item1}** created their account approximately on **{item2}**.";

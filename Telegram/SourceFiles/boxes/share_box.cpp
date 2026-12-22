@@ -2166,6 +2166,16 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 			}
 		};
 
+		if (AyuForward::isAyuForwardNeeded(items) && !comment.text.isEmpty()) {
+			auto &api = history->session().api();
+			for (const auto &thread : result) {
+				auto message = Api::MessageToSend(
+					Api::SendAction(thread, options));
+				message.textWithTags = comment;
+				message.action.clearDraft = false;
+				api.sendMessage(std::move(message));
+			}
+		}
 		if (AyuForward::isFullAyuForwardNeeded(items)) {
 			const auto sourceSession = base::make_weak(
 				&history->owner().session());

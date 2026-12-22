@@ -70,6 +70,7 @@ struct ForwardTargetSnapshot {
 	uint64 sessionUniqueId = 0;
 	PeerId peerId;
 	bool slowmodeApplied = false;
+	int64 maxFileSize = 0;
 };
 
 [[nodiscard]] std::optional<ForwardTargetSnapshot> SnapshotForwardTarget(
@@ -85,8 +86,10 @@ void intelligentForward(
 	const Api::SendAction &action,
 	const MessageIdsList &itemIds,
 	Data::ForwardOptions options,
-	base::weak_ptr<History> targetHistory);
-void forwardMessages(
+	base::weak_ptr<History> targetHistory,
+	Fn<void()> done = nullptr);
+// Returns true if everything was sent.
+bool forwardMessages(
 	const base::weak_ptr<Main::Session> &session,
 	const Api::SendAction &action,
 	bool forwardState,
