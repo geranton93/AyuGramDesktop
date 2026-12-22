@@ -10,6 +10,7 @@
 #include "base/debug_log.h"
 
 #include <QtCore/QCryptographicHash>
+#include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QSaveFile>
@@ -36,6 +37,29 @@ constexpr auto kTransferTimeout = std::chrono::seconds(10 * 60);
 constexpr std::size_t kMaxActiveDownloads = 4;
 QSet<QString> ActiveDestinations;
 std::mutex ActiveDestinationsMutex;
+
+struct ModelFileState {
+	QString path;
+	qint64 size = 0;
+	qint64 modified = 0;
+
+	[[nodiscard]] static ModelFileState Of(const QString &path) {
+		const auto info = QFileInfo(path);
+		return info.isFile()
+			? ModelFileState{
+				.path = path,
+				.size = info.size(),
+				.modified = info.lastModified().toMSecsSinceEpoch(),
+			}
+			: ModelFileState();
+	}
+
+	bool operator==(const ModelFileState &) const = default;
+};
+
+ModelFileState VerifiedModelFile;
+ModelFileState BrokenModelFile;
+std::mutex ModelFileMutex;
 
 [[nodiscard]] bool ReserveDestination(const QString &path) {
 	const auto lock = std::lock_guard(ActiveDestinationsMutex);
@@ -144,7 +168,7 @@ public:
 				&QNetworkReply::downloadProgress,
 				this,
 				[this](qint64, qint64 total) {
-					if (total > 0) {
+					if (total > 0 && !IsRedirectResponse()) {
 						_totalSize = total;
 						CheckContentLength();
 					}
@@ -162,9 +186,17 @@ public:
 	}
 
 private:
+	// Headers and body of a redirect describe the redirect itself, not the
+	// model it leads to.
+	[[nodiscard]] bool IsRedirectResponse() const {
+		const auto status = _reply->attribute(
+			QNetworkRequest::HttpStatusCodeAttribute).toInt();
+		return (status >= 300) && (status < 400);
+	}
+
 	void CheckContentLength() {
 		try {
-			if (!_reply || _finished) {
+			if (!_reply || _finished || IsRedirectResponse()) {
 				return;
 			}
 			const auto header = _reply->header(
@@ -196,7 +228,7 @@ private:
 
 	void ReadAvailable() {
 		try {
-			if (!_reply || _finished) {
+			if (!_reply || _finished || IsRedirectResponse()) {
 				return;
 			}
 			while (_reply->bytesAvailable() > 0) {
@@ -418,6 +450,29 @@ bool VerifyModelFile(
 	} catch (...) {
 		return false;
 	}
+}
+
+bool VerifyModelFileCached(
+		const QString &path,
+		const qint64 expectedSize,
+		const QString &expectedSha256) {
+	const auto now = ModelFileState::Of(path);
+	{
+		const auto lock = std::lock_guard(ModelFileMutex);
+		if (!now.path.isEmpty() && now == VerifiedModelFile) {
+			return true;
+		}
+	}
+	const auto valid = VerifyModelFile(path, expectedSize, expectedSha256);
+	const auto lock = std::lock_guard(ModelFileMutex);
+	(valid ? VerifiedModelFile : BrokenModelFile) = now;
+	return valid;
+}
+
+bool ModelFileKnownBroken(const QString &path) {
+	const auto now = ModelFileState::Of(path);
+	const auto lock = std::lock_guard(ModelFileMutex);
+	return !now.path.isEmpty() && (now == BrokenModelFile);
 }
 
 void DownloadWithProgress(

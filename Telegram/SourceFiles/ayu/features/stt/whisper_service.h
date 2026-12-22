@@ -9,6 +9,7 @@
 
 #include "base/timer.h"
 
+#include <deque>
 #include <functional>
 #include <vector>
 #include <atomic>
@@ -36,13 +37,26 @@ public:
 	bool isQuitPrevent();
 
 private:
+	struct PendingJob {
+		QString filePath;
+		QString modelPath;
+		qint64 modelSize = 0;
+		QString modelSha256;
+		QString language;
+		std::function<void(QString)> callback;
+		std::function<bool()> cancelled;
+	};
+
 	WhisperService();
+	void startPendingJob();
+	void failPendingJobs();
 	void releaseContext(whisper_context *context);
 
 	QMutex _ctxMutex;
 	whisper_context *_cachedCtx = nullptr; // guarded by _ctxMutex
 	QString _cachedModelPath; // guarded by _ctxMutex
 	std::atomic<int> _activeJobs = 0;
+	std::deque<PendingJob> _pendingJobs; // main thread only
 	base::Timer _idleTimer; // main thread only
 	std::atomic_bool _freeInFlight = false;
 };

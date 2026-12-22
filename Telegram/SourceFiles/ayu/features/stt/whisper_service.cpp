@@ -34,6 +34,7 @@ constexpr int kMaxResultCharacters = 1 * 1024 * 1024;
 constexpr int kMaxSegmentCharacters = 256 * 1024;
 constexpr int kMaxWorkerThreads = 8;
 constexpr int kMaxActiveJobs = 1;
+constexpr auto kMaxPendingJobs = std::size_t(16);
 constexpr crl::time kCtxIdleTimeoutMs = 3 * 60000;
 [[nodiscard]] bool ValidLanguage(const QString &language) {
 	if (language.isEmpty() || language == u"auto"_q) {
@@ -145,6 +146,7 @@ void WhisperService::freeContext() {
 }
 
 bool WhisperService::isQuitPrevent() {
+	failPendingJobs();
 	if (_freeInFlight.load(std::memory_order_acquire)
 		|| _activeJobs.load(std::memory_order_acquire) > 0) {
 		return true;
@@ -164,6 +166,29 @@ bool WhisperService::isQuitPrevent() {
 	_idleTimer.cancel();
 	releaseContext(context);
 	return true;
+}
+
+void WhisperService::startPendingJob() {
+	if (_pendingJobs.empty()
+		|| _activeJobs.load(std::memory_order_acquire) > 0) {
+		return;
+	}
+	auto job = std::move(_pendingJobs.front());
+	_pendingJobs.pop_front();
+	transcribeOnDemand(
+		job.filePath,
+		job.modelPath,
+		job.modelSize,
+		job.modelSha256,
+		job.language,
+		std::move(job.callback),
+		std::move(job.cancelled));
+}
+
+void WhisperService::failPendingJobs() {
+	for (const auto &job : std::exchange(_pendingJobs, {})) {
+		InvokeCallbackSafely(job.callback);
+	}
 }
 
 void WhisperService::transcribeOnDemand(
@@ -196,7 +221,19 @@ void WhisperService::transcribeOnDemand(
 	};
 
 	if (!ReserveJob(_activeJobs)) {
-		complete(QString());
+		if (Core::Quitting() || _pendingJobs.size() >= kMaxPendingJobs) {
+			complete(QString());
+			return;
+		}
+		_pendingJobs.push_back({
+			.filePath = filePath,
+			.modelPath = modelPath,
+			.modelSize = modelSize,
+			.modelSha256 = modelSha256,
+			.language = language,
+			.callback = std::move(callback),
+			.cancelled = std::move(cancelled),
+		});
 		return;
 	}
 	const auto jobFinished = [this] {
@@ -205,9 +242,12 @@ void WhisperService::transcribeOnDemand(
 			std::memory_order_acq_rel);
 		if (previous == 1) {
 			scheduleFreeContext();
-			crl::on_main([] {
+			crl::on_main([this] {
 				if (Core::Quitting()) {
+					failPendingJobs();
 					Core::App().quitPreventFinished();
+				} else {
+					startPendingJob();
 				}
 			});
 		}
@@ -238,7 +278,7 @@ void WhisperService::transcribeOnDemand(
 					complete(QString());
 					return;
 				}
-				if (!VerifyModelFile(modelPath, modelSize, modelSha256)) {
+				if (!VerifyModelFileCached(modelPath, modelSize, modelSha256)) {
 					complete(QString());
 					return;
 				}
@@ -280,7 +320,8 @@ void WhisperService::transcribeOnDemand(
 					WHISPER_SAMPLING_GREEDY);
 				const auto detectLanguage = language.isEmpty()
 					|| language == u"auto"_q;
-				params.detect_language = detectLanguage;
+				// With detect_language set whisper only detects the language
+				// and exits, "auto" detects it and goes on transcribing.
 				params.language = detectLanguage
 					? "auto"
 					: languageUtf8.constData();

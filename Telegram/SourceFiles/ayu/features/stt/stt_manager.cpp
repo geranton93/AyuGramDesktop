@@ -14,7 +14,6 @@
 #include <QtCore/QStandardPaths>
 
 #include <array>
-#include <mutex>
 
 #if defined(Q_OS_MAC)
 #include "ayu/features/stt/platform/stt_mac.h"
@@ -58,16 +57,6 @@ constexpr std::array<ModelSpec, 3> kModels = {{
 		"5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin",
 	},
 }};
-
-struct ModelValidation final {
-	QString path;
-	qint64 size = 0;
-	qint64 modified = 0;
-	bool valid = false;
-};
-
-std::array<ModelValidation, kModels.size()> ModelValidationCache;
-std::mutex ModelValidationCacheMutex;
 
 [[nodiscard]] const ModelSpec *Model(int modelType) {
 	return (modelType >= 0
@@ -117,40 +106,15 @@ qint64 STTManager::maxAudioDurationMs() {
 }
 
 bool STTManager::modelExists(const int modelType) {
-	const auto model = Model(modelType);
-	const auto path = modelPath(modelType);
+	// The hash is checked by the worker thread right before the model is used,
+	// reading hundreds of megabytes here would freeze the interface.
 	const auto expectedSize = modelSize(modelType);
-	if (!model || path.isEmpty() || expectedSize <= 0) {
-		return false;
-	}
+	const auto path = modelPath(modelType);
 	const auto info = QFileInfo(path);
-	if (!info.isFile() || info.size() != expectedSize) {
-		return false;
-	}
-	const auto modified = info.lastModified().toMSecsSinceEpoch();
-	{
-		const auto lock = std::lock_guard(ModelValidationCacheMutex);
-		const auto &cached = ModelValidationCache[modelType];
-		if (cached.path == path
-			&& cached.size == expectedSize
-			&& cached.modified == modified) {
-			return cached.valid;
-		}
-	}
-
-	const auto valid = VerifyModelFile(
-		path,
-		expectedSize,
-		QString::fromUtf8(model->sha256));
-	{
-		const auto lock = std::lock_guard(ModelValidationCacheMutex);
-		auto &cached = ModelValidationCache[modelType];
-		cached.path = path;
-		cached.size = expectedSize;
-		cached.modified = modified;
-		cached.valid = valid;
-	}
-	return valid;
+	return (expectedSize > 0)
+		&& info.isFile()
+		&& (info.size() == expectedSize)
+		&& !ModelFileKnownBroken(path);
 }
 
 bool STTManager::localEngineAvailable() {

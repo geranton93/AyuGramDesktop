@@ -19,6 +19,8 @@
 #include "history/history_item.h"
 #include "main/main_session.h"
 
+#include <QtCore/QDateTime>
+#include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QSaveFile>
@@ -95,6 +97,24 @@ struct DownloadWait {
 }
 
 } // namespace
+
+void RemoveStaleTemporaryFiles() {
+	const auto directory = QStandardPaths::writableLocation(
+		QStandardPaths::TempLocation);
+	if (directory.isEmpty()) {
+		return;
+	}
+	// Another running instance may still use the recent ones.
+	const auto till = QDateTime::currentDateTime().addSecs(-60 * 60);
+	const auto list = QDir(directory).entryInfoList(
+		{ u"ayugram_stt_*.oga"_q },
+		QDir::Files | QDir::NoSymLinks);
+	for (const auto &info : list) {
+		if (info.lastModified() < till) {
+			QFile::remove(info.absoluteFilePath());
+		}
+	}
+}
 
 bool ShouldTranscribeLocally(const not_null<HistoryItem*> item) {
 	if (!item->isHistoryEntry() || item->isLocal()) {

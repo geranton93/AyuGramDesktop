@@ -19,4 +19,7 @@ void RequestLocalTranscribe(
 	not_null<HistoryItem*> item,
 	const std::function<void(QString)>& done);
 
+// Removes copies of voice messages left by a quit during a transcription.
+void RemoveStaleTemporaryFiles();
+
 } // namespace Ayu::STT

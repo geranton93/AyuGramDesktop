@@ -282,33 +282,48 @@ void RunRecognitionPass(
 		requestObject.requiresOnDeviceRecognition = YES;
 	}
 
-	std::shared_ptr<std::atomic_bool> passFinished;
+	struct PassState {
+		std::mutex mutex;
+		SFSpeechRecognitionTask *task = nil;
+		bool finished = false;
+	};
 	struct PollState {
 		std::function<void()> callback;
 	};
+	std::shared_ptr<PassState> pass;
 	std::shared_ptr<PollState> poll;
 	try {
-		passFinished = std::make_shared<std::atomic_bool>(false);
+		pass = std::make_shared<PassState>();
 		poll = std::make_shared<PollState>();
 	} catch (const std::bad_alloc &) {
 		complete(QString());
 		return;
 	}
 	const auto weakPoll = std::weak_ptr<PollState>(poll);
-	__block SFSpeechRecognitionTask *task = nil;
-	void (^finish)(QString) = ^(QString text) {
-		if (passFinished->exchange(true, std::memory_order_acq_rel)) {
-			return;
+	const auto passFinished = [pass] {
+		const auto lock = std::lock_guard(pass->mutex);
+		return pass->finished;
+	};
+	// A C++ closure is copied into every block and callback that outlives this
+	// function, a block literal would stay on the stack of this frame.
+	const auto finish = std::function<void(QString)>([=](QString text) {
+		auto *task = (SFSpeechRecognitionTask*)nil;
+		{
+			const auto lock = std::lock_guard(pass->mutex);
+			if (pass->finished) {
+				return;
+			}
+			pass->finished = true;
+			task = std::exchange(pass->task, nil);
 		}
 		if (task) {
 			[task cancel];
 			[task release];
-			task = nil;
 		}
 		complete(std::move(text));
-	};
+	});
 
-	task = [[recognizerObject recognitionTaskWithRequest:requestObject
+	auto *task = [[recognizerObject recognitionTaskWithRequest:requestObject
 		resultHandler:^(SFSpeechRecognitionResult *result, NSError *error) {
 			try {
 				if ((cancelled && cancelled())
@@ -342,11 +357,23 @@ void RunRecognitionPass(
 		finish(QString());
 		return;
 	}
+	{
+		const auto lock = std::lock_guard(pass->mutex);
+		if (!pass->finished) {
+			pass->task = std::exchange(task, nil);
+		}
+	}
+	if (task) {
+		// The handler has already finished this pass.
+		[task cancel];
+		[task release];
+		return;
+	}
 
 	[requestObject appendAudioPCMBuffer:bufferObject];
 	[requestObject endAudio];
 	poll->callback = [weakPoll, passFinished, cancelled, finish] {
-		if (passFinished->load(std::memory_order_acquire)) {
+		if (passFinished()) {
 			return;
 		}
 		if (cancelled && cancelled()) {
@@ -364,7 +391,7 @@ void RunRecognitionPass(
 					* NSEC_PER_SEC),
 			dispatch_get_main_queue(),
 			^{
-				if (!passFinished->load(std::memory_order_acquire)) {
+				if (!passFinished()) {
 					keepAlive->callback();
 				}
 			});

@@ -11,6 +11,7 @@
 #include "ayu/ayu_ui_settings.h"
 #include "ayu/ayu_worker.h"
 #include "ayu/data/ayu_database.h"
+#include "ayu/features/stt/stt_transcribe_provider.h"
 #include "ayu/ui/ayu_logo.h"
 #include "core/application.h"
 #include "core/core_screenshot_protection.h"
@@ -81,6 +82,7 @@ void init() {
 	initRCManager();
 	initTranslator();
 	initStreamerMode();
+	crl::async([] { Ayu::STT::RemoveStaleTemporaryFiles(); });
 }
 
 }

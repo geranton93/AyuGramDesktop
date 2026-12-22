@@ -25,6 +25,16 @@ void InvokeCallbackSafely(
 	qint64 expectedSize,
 	const QString &expectedSha256);
 
+// Hashes the file only once until it changes. Still reads the whole file the
+// first time, so it must not be called on the main thread.
+[[nodiscard]] bool VerifyModelFileCached(
+	const QString &path,
+	qint64 expectedSize,
+	const QString &expectedSha256);
+
+// The file did not pass the check above and has not changed since.
+[[nodiscard]] bool ModelFileKnownBroken(const QString &path);
+
 void DownloadWithProgress(
 	const QString &url,
 	const QString &destPath,
