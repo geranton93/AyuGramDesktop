@@ -67,6 +67,7 @@ public:
 	void readTillLocally(MsgId tillId);
 
 	[[nodiscard]] bool canDeleteMyTopic() const;
+	[[nodiscard]] bool hasNonServiceMessage() const;
 
 	[[nodiscard]] rpl::lifetime &lifetime() {
 		return _lifetime;

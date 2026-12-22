@@ -1149,7 +1149,7 @@ void Viewport::RendererGL::ensureButtonsImage() {
 	image.fill(Qt::transparent);
 	image.setDevicePixelRatio(_ifactor);
 	{
-		auto p = Painter(&image);
+		auto p = QPainter(&image);
 		auto hq = PainterHighQualityEnabler(p);
 
 		_pinOn = QRect(QPoint(), pinOnSize * _ifactor);

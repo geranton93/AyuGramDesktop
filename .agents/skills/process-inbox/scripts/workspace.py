@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import base64
 import contextlib
 import datetime
 import hashlib
@@ -11,6 +12,7 @@ import plistlib
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1851,6 +1853,25 @@ def transfer_source_refs(config, source_task, target_task):
 			run_git(source, "update-ref", target, value)
 
 
+def carry_rewrite_boundary(source, task_id):
+	"""Move a pending rewrite-to to its copy after a fixup autosquash.
+
+	The autosquash rewrites the commits after the fork of the old run tip
+	and HEAD one for one, in the same order, so the boundary moves to the
+	commit at its old position. When the two counts differ the ref stays,
+	and project-sync refuses to use it.
+	"""
+	boundary = task_ref(source, task_id, "rewrite-to")
+	run = task_ref(source, task_id, "run")
+	if boundary is None or run is None or is_ancestor(source, boundary):
+		return
+	fork = run_git(source, "merge-base", run, "HEAD").stdout.strip()
+	old = linear_commits(source, fork, run)
+	new = linear_commits(source, fork, "HEAD")
+	if boundary in old and len(old) == len(new):
+		set_task_ref(source, task_id, "rewrite-to", new[old.index(boundary)])
+
+
 def command_source_begin(args):
 	config, slot = task_action_config(args)
 	source = Path(config["source_root"])
@@ -1903,6 +1924,7 @@ def command_source_begin(args):
 			if green_value is not None:
 				run_git(source, "update-ref", "-d", green)
 			state = "reconciled" if base_value is not None else "initialized"
+	carry_rewrite_boundary(source, args.task)
 	run_git(source, "update-ref", run, "HEAD")
 	print(json.dumps({
 		"task": args.task,
@@ -2141,16 +2163,9 @@ def kill_processes_with_executable(exe):
 	killed = []
 	for pid in processes_with_executable(exe):
 		try:
-			if sys.platform == "win32":
-				subprocess.run(
-					["taskkill", "/PID", str(pid), "/F"],
-					stdout=subprocess.PIPE,
-					stderr=subprocess.PIPE,
-				)
-			else:
-				os.kill(pid, signal.SIGKILL)
+			os.kill(pid, signal.SIGKILL)
 			killed.append(pid)
-		except (OSError, subprocess.SubprocessError):
+		except OSError:
 			continue
 	return killed
 
@@ -2180,21 +2195,26 @@ def windows_process_records():
 	if sys.platform != "win32":
 		return []
 	script = (
-		"Get-CimInstance Win32_Process | "
+		"$json = Get-CimInstance Win32_Process | "
 		"Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine | "
-		"ConvertTo-Json -Compress"
+		"ConvertTo-Json -Compress; "
+		"[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))"
 	)
-	result = subprocess.run(
-		["powershell", "-NoProfile", "-Command", script],
-		stdout=subprocess.PIPE,
-		stderr=subprocess.PIPE,
-		text=True,
-	)
+	try:
+		result, creations = stable_process_creations(lambda: subprocess.run(
+			["powershell", "-NoProfile", "-Command", script],
+			stdout=subprocess.PIPE,
+			stderr=subprocess.DEVNULL,
+			text=True,
+			timeout=PROCESS_TABLE_TIMEOUT,
+		))
+	except (OSError, subprocess.TimeoutExpired):
+		return []
 	if result.returncode or not result.stdout.strip():
 		return []
 	try:
-		rows = json.loads(result.stdout)
-	except json.JSONDecodeError:
+		rows = json.loads(base64.b64decode(result.stdout).decode("utf-8"))
+	except ValueError:
 		return []
 	if isinstance(rows, dict):
 		rows = [rows]
@@ -2205,19 +2225,121 @@ def windows_process_records():
 			parent_pid = int(row["ParentProcessId"])
 		except (KeyError, TypeError, ValueError):
 			continue
+		if pid not in creations:
+			continue
 		records.append({
 			"pid": pid,
 			"parent_pid": parent_pid,
 			"name": str(row.get("Name") or ""),
 			"executable": str(row.get("ExecutablePath") or ""),
 			"command_line": str(row.get("CommandLine") or ""),
+			"created": creations[pid],
+		})
+	return records
+
+
+def executable_process_identities(exe):
+	seen = set()
+	for _ in range(2):
+		pids, creations = stable_process_creations(
+			lambda: processes_with_executable(exe)
+		)
+		seen.update(pids)
+		if all(pid in creations for pid in pids):
+			break
+	return [
+		{
+			"pid": pid,
+			"created": creations[pid],
+			"reason": "exact-checkout-executable",
+		}
+		for pid in pids
+		if pid in creations
+	], seen
+
+
+def windows_arguments(command_line):
+	if not command_line.strip():
+		return []
+	import ctypes
+	from ctypes import wintypes
+
+	split = ctypes.windll.shell32.CommandLineToArgvW
+	split.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int))
+	split.restype = ctypes.POINTER(wintypes.LPWSTR)
+	count = ctypes.c_int(0)
+	values = split(command_line, ctypes.byref(count))
+	if not values:
+		return []
+	arguments = values[:count.value]
+	ctypes.windll.kernel32.LocalFree(values)
+	batch = re.search(r"\s/c\s+(.*)", command_line, re.IGNORECASE | re.DOTALL)
+	if (
+		batch
+		and len(arguments) > 2
+		and Path(arguments[0]).stem.casefold() == "cmd"
+		and arguments[1].casefold() == "/c"
+	):
+		inner = batch[1]
+		if inner.startswith('"'):
+			end = inner.rindex('"')
+			inner = inner[1:end] + inner[end + 1:]
+		return windows_arguments(inner)
+	return arguments
+
+
+def process_records():
+	if sys.platform == "win32":
+		return [
+			{**record, "arguments": windows_arguments(record["command_line"])}
+			for record in windows_process_records()
+		]
+	columns = {}
+	for column in ("comm", "args"):
+		try:
+			result = subprocess.run(
+				["ps", "-axww", "-o", "pid=", "-o", f"{column}="],
+				stdout=subprocess.PIPE,
+				stderr=subprocess.PIPE,
+				text=True,
+				errors="replace",
+				timeout=PROCESS_TABLE_TIMEOUT,
+			)
+		except (OSError, subprocess.SubprocessError):
+			return []
+		if result.returncode:
+			return []
+		for line in result.stdout.splitlines():
+			parts = line.split(None, 1)
+			if len(parts) == 2 and parts[0].isdigit():
+				columns.setdefault(int(parts[0]), {})[column] = parts[1].strip()
+	records = []
+	for pid, values in columns.items():
+		executable = values.get("comm", "")
+		command_line = values.get("args", "")
+		arguments = None
+		if sys.platform.startswith("linux"):
+			with contextlib.suppress(OSError):
+				executable = os.readlink(f"/proc/{pid}/exe")
+			with contextlib.suppress(OSError):
+				arguments = Path(f"/proc/{pid}/cmdline").read_bytes().decode(
+					errors="replace"
+				).split("\0")[:-1]
+		if arguments is None:
+			workdir = WORKDIR_IN_PS.search(command_line.removeprefix(executable))
+			arguments = ["", "-workdir", workdir[1]] if workdir else [""]
+		records.append({
+			"pid": pid,
+			"executable": executable if executable.startswith("/") else "",
+			"command_line": command_line,
+			"arguments": arguments,
 		})
 	return records
 
 
 def locking_process_ids(paths):
 	if sys.platform != "win32" or not paths:
-		return [], None
+		return {}, None
 	import ctypes
 	from ctypes import wintypes
 
@@ -2270,7 +2392,7 @@ def locking_process_ids(paths):
 	key = ctypes.create_unicode_buffer(33)
 	started = manager.RmStartSession(ctypes.byref(session), 0, key)
 	if started:
-		return [], f"Restart Manager session failed: {started}"
+		return {}, f"Restart Manager session failed: {started}"
 	try:
 		resources = (wintypes.LPCWSTR * len(paths))(
 			*(str(path) for path in paths)
@@ -2285,7 +2407,7 @@ def locking_process_ids(paths):
 			None,
 		)
 		if registered:
-			return [], f"Restart Manager registration failed: {registered}"
+			return {}, f"Restart Manager registration failed: {registered}"
 		needed = wintypes.UINT()
 		count = wintypes.UINT()
 		reboot_reasons = wintypes.DWORD()
@@ -2297,9 +2419,9 @@ def locking_process_ids(paths):
 			ctypes.byref(reboot_reasons),
 		)
 		if status == 0:
-			return [], None
+			return {}, None
 		if status != 234:
-			return [], f"Restart Manager query failed: {status}"
+			return {}, f"Restart Manager query failed: {status}"
 		entries = (ProcessInfo * needed.value)()
 		count.value = needed.value
 		status = manager.RmGetList(
@@ -2310,11 +2432,15 @@ def locking_process_ids(paths):
 			ctypes.byref(reboot_reasons),
 		)
 		if status:
-			return [], f"Restart Manager detail query failed: {status}"
-		return sorted({
-			entries[index].process.process_id
-			for index in range(count.value)
-		}), None
+			return {}, f"Restart Manager detail query failed: {status}"
+		holders = {}
+		for index in range(count.value):
+			process = entries[index].process
+			start = process.process_start_time
+			holders[process.process_id] = (
+				(start.dwHighDateTime << 32) | start.dwLowDateTime
+			)
+		return holders, None
 	finally:
 		manager.RmEndSession(session)
 
@@ -2323,7 +2449,56 @@ def normalized_path_text(path):
 	return os.path.normcase(str(Path(path).expanduser().resolve())).casefold()
 
 
-def recoverable_build_processes(records, build_root, exe, holder_pids):
+def windows_command_arguments(command_line):
+	argument = ""
+	quoted = False
+	slashes = 0
+	index = 0
+	while index < len(command_line):
+		character = command_line[index]
+		index += 1
+		if character == "\\":
+			slashes += 1
+			continue
+		if character == '"':
+			argument += "\\" * (slashes // 2)
+			if slashes % 2:
+				argument += '"'
+			elif quoted and command_line[index:index + 1] == '"':
+				argument += '"'
+				index += 1
+			else:
+				quoted = not quoted
+		else:
+			argument += "\\" * slashes
+			if quoted or character not in " \t":
+				argument += character
+			else:
+				yield argument
+				argument = ""
+		slashes = 0
+	yield argument + "\\" * slashes
+
+
+def command_names_build_tree(command_line, build_text):
+	for argument in windows_command_arguments(command_line):
+		text = argument.casefold().replace("\\", "/")
+		index = text.find(build_text)
+		if index < 0:
+			continue
+		prefix, path = text[:index], text[index:]
+		if prefix.endswith("//?/") and build_text[1:2] == ":":
+			prefix = prefix[:-4]
+		if (
+			BUILD_OPTION_PREFIX_PATTERN.fullmatch(prefix)
+			and ".." not in path
+			and path_is_covered(path, [build_text])
+		):
+			return True
+	return False
+
+
+def recoverable_build_processes(records, build_root, exe, holders):
 	build_text = normalized_path_text(build_root)
 	build_command_text = build_text.replace("\\", "/")
 	exe_text = normalized_path_text(exe)
@@ -2336,12 +2511,17 @@ def recoverable_build_processes(records, build_root, exe, holder_pids):
 		command_line = record["command_line"]
 		if executable and normalized_path_text(executable) == exe_text:
 			reasons[pid] = "exact-checkout-executable"
-		elif name in BUILD_LOCK_PROCESS_NAMES and pid in holder_pids:
+		elif (
+			name in BUILD_LOCK_PROCESS_NAMES
+			and pid in holders
+			and holders[pid] == record["created"]
+		):
 			reasons[pid] = "direct-build-artifact-holder"
 		elif (
 			name in BUILD_LOCK_PROCESS_NAMES
 			and build_command_text
 			in command_line.casefold().replace("\\", "/")
+			and command_names_build_tree(command_line, build_command_text)
 		):
 			reasons[pid] = "exact-build-tree-command"
 	changed = True
@@ -2356,8 +2536,13 @@ def recoverable_build_processes(records, build_root, exe, holder_pids):
 				and record["parent_pid"] in reasons
 				and record["parent_pid"] in by_pid
 			):
-				reasons[pid] = "verified-build-process-descendant"
-				changed = True
+				parent = by_pid[record["parent_pid"]]
+				# a clock step can reorder creation times, the boot-scoped sequence cannot
+				older = process_sequence_number(parent["pid"], parent["created"])
+				newer = process_sequence_number(pid, record["created"])
+				if older is not None and newer is not None and older < newer:
+					reasons[pid] = "verified-build-process-descendant"
+					changed = True
 	return [
 		{
 			**by_pid[pid],
@@ -2367,31 +2552,107 @@ def recoverable_build_processes(records, build_root, exe, holder_pids):
 	]
 
 
+def process_sequence_number(pid, created):
+	if sys.platform != "win32":
+		return None
+	import ctypes
+	from ctypes import wintypes
+
+	try:
+		buffer = ctypes.create_string_buffer(PROCESS_TELEMETRY_BUFFER_SIZE)
+	except MemoryError:
+		return None
+
+	class TelemetryId(ctypes.Structure):
+		_fields_ = [
+			("header_size", wintypes.ULONG),
+			("process_id", wintypes.ULONG),
+			("process_start_key", ctypes.c_ulonglong),
+			("create_time", ctypes.c_ulonglong),
+			("create_interrupt_time", ctypes.c_ulonglong),
+			("create_unbiased_interrupt_time", ctypes.c_ulonglong),
+			("process_sequence_number", ctypes.c_ulonglong),
+		]
+
+	kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+	kernel32.OpenProcess.restype = wintypes.HANDLE
+	kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+	kernel32.CloseHandle.restype = wintypes.BOOL
+	kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+	query = ctypes.WinDLL("ntdll").NtQueryInformationProcess
+	query.restype = wintypes.LONG
+	query.argtypes = [
+		wintypes.HANDLE,
+		wintypes.ULONG,
+		ctypes.c_void_p,
+		wintypes.ULONG,
+		ctypes.POINTER(wintypes.ULONG),
+	]
+	opened = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+	if not opened:
+		return None
+	try:
+		status = query(opened, 64, buffer, PROCESS_TELEMETRY_BUFFER_SIZE, None)
+	finally:
+		kernel32.CloseHandle(opened)
+	telemetry = TelemetryId.from_buffer(buffer)
+	if (
+		status
+		or telemetry.header_size < ctypes.sizeof(TelemetryId)
+		or telemetry.create_time != created
+	):
+		return None
+	return telemetry.process_sequence_number
+
+
 def terminate_process_ids(processes):
+	if not processes:
+		return []
+	import ctypes
+	from ctypes import wintypes
+
+	kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+	handle = wintypes.HANDLE
+	filetime = ctypes.POINTER(wintypes.FILETIME)
+	for name, result, arguments in (
+		("OpenProcess", handle, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]),
+		(
+			"GetProcessTimes",
+			wintypes.BOOL,
+			[handle, filetime, filetime, filetime, filetime],
+		),
+		("TerminateProcess", wintypes.BOOL, [handle, wintypes.UINT]),
+		("CloseHandle", wintypes.BOOL, [handle]),
+	):
+		function = getattr(kernel32, name)
+		function.restype = result
+		function.argtypes = arguments
 	results = []
 	for process in sorted(processes, key=lambda value: value["pid"], reverse=True):
-		pid = process["pid"]
-		try:
-			if sys.platform == "win32":
-				result = subprocess.run(
-					["taskkill", "/PID", str(pid), "/F"],
-					stdout=subprocess.PIPE,
-					stderr=subprocess.PIPE,
-					text=True,
-				)
-				stopped = not result.returncode
-				error = (
-					None
-					if stopped
-					else (result.stderr.strip() or result.stdout.strip())
-				)
-			else:
-				os.kill(pid, signal.SIGKILL)
-				stopped = True
-				error = None
-		except (OSError, subprocess.SubprocessError) as exception:
-			stopped = False
-			error = str(exception)
+		stopped = False
+		error = None
+		opened = kernel32.OpenProcess(
+			PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+			False,
+			process["pid"],
+		)
+		if not opened:
+			error = str(ctypes.WinError(ctypes.get_last_error()))
+		else:
+			try:
+				times = [wintypes.FILETIME() for _ in range(4)]
+				if not kernel32.GetProcessTimes(opened, *times):
+					error = str(ctypes.WinError(ctypes.get_last_error()))
+				elif (
+					(times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+				) != process.get("created"):
+					error = "the pid belongs to another process now"
+				elif kernel32.TerminateProcess(opened, 1):
+					stopped = True
+				else:
+					error = str(ctypes.WinError(ctypes.get_last_error()))
+			finally:
+				kernel32.CloseHandle(opened)
 		results.append({
 			**process,
 			"stopped": stopped,
@@ -2451,19 +2712,26 @@ def command_build_lock_recover(args):
 	if args.wait:
 		time.sleep(args.wait)
 
-	exact_exe_killed = kill_processes_with_executable(exe)
+	identities, exact_pids = executable_process_identities(exe)
+	first = terminate_process_ids(identities)
+	exact_exe_killed = [process["pid"] for process in first if process["stopped"]]
 	existing = [path for path in artifacts if path.exists()]
-	holder_pids, holder_query_error = locking_process_ids(existing)
-	records = windows_process_records()
+	holders, holder_query_error = locking_process_ids(existing)
+	records = [
+		record
+		for record in windows_process_records()
+		if record["pid"] not in exact_pids
+	]
 	recoverable = recoverable_build_processes(
 		records,
 		build,
 		exe,
-		set(holder_pids),
+		holders,
 	)
 	stopped = terminate_process_ids(recoverable)
 	if stopped:
 		time.sleep(1)
+	stopped = [process for process in first if not process["stopped"]] + stopped
 
 	deleted = []
 	already_absent = []
@@ -2479,19 +2747,24 @@ def command_build_lock_recover(args):
 			delete_errors[str(path)] = str(exception)
 
 	remaining = [path for path in artifacts if path.exists()]
-	remaining_holder_pids, remaining_query_error = locking_process_ids(remaining)
-	records_by_pid = {
-		record["pid"]: record for record in windows_process_records()
-	}
+	remaining_holder_times, remaining_query_error = locking_process_ids(remaining)
+	records_by_identity = {}
+	if remaining_holder_times:
+		records_by_identity = {
+			(record["pid"], record["created"]): record
+			for record in windows_process_records()
+			if record["pid"] not in exact_pids
+		}
 	remaining_holders = [
-		records_by_pid.get(pid, {
+		records_by_identity.get((pid, created), {
 			"pid": pid,
 			"parent_pid": None,
 			"name": "",
 			"executable": "",
 			"command_line": "",
+			"created": created,
 		})
-		for pid in remaining_holder_pids
+		for pid, created in sorted(remaining_holder_times.items())
 	]
 	safe_to_retry = (
 		not delete_errors
@@ -2516,6 +2789,7 @@ def command_build_lock_recover(args):
 		"safe_to_retry": safe_to_retry,
 		"safety_basis": safety_basis,
 		"stopped_processes": stopped,
+		"uncompiled_sources": uncompiled_sources,
 		"wait_seconds": args.wait,
 	}, indent=2, sort_keys=True))
 	if not safe_to_retry:
@@ -2757,6 +3031,28 @@ def command_test_run(args):
 		if args.wait_idle is not None
 		else None
 	)
+	claim, account_keys_wait = account_keys_turn(portable, exe)
+	if claim is None:
+		print(json.dumps({
+			"account_keys_wait": account_keys_wait,
+			"exe": str(exe),
+			"outcome": "not-launched",
+			"portable_root": str(portable),
+			"run_dir": str(run_dir),
+			"test_complete": False,
+			"verdict_hint": "not-launched",
+		}, indent=2, sort_keys=True))
+		return
+	with claim:
+		launch_test_run(
+			args, exe, run_dir, portable, host_load, extra_environment,
+			wait_idle, account_keys_wait,
+		)
+
+
+def launch_test_run(
+		args, exe, run_dir, portable, host_load, extra_environment, wait_idle,
+		account_keys_wait):
 	account = setup_test_account(portable)
 	stragglers = kill_processes_with_executable(exe)
 
@@ -2771,6 +3067,8 @@ def command_test_run(args):
 	else:
 		environment[LAUNCH_ACTIVATION_VARIABLE] = "1"
 	environment.update(extra_environment)
+	if args.activate or args.window:
+		environment["TDESKTOP_TEST_WINDOW"] = "native" if args.activate else args.window
 
 	cleared = (
 		clear_stale_crash_state(
@@ -2915,6 +3213,7 @@ def command_test_run(args):
 
 	print(json.dumps({
 		"account": account,
+		"account_keys_wait": account_keys_wait,
 		"crash_report": str(working) if working.is_file() else None,
 		"crash_report_excerpt": (
 			working.read_text(encoding="utf-8", errors="replace")[:4000]

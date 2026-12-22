@@ -355,17 +355,20 @@ rebuilding, kill any straggler **of THIS checkout's binary only** — the one wh
 path is `EXE` (`out/Debug/Telegram.exe` in this checkout). Match on the full path; do NOT blanket-kill
 every `Telegram.exe` on the machine. The user may be running a system-installed client or another
 checkout's build against unrelated accounts — those use different auth keys, never conflict with this
-account, and MUST be left alive. On Windows, scope the kill by path:
+account, and MUST be left alive. Run the workspace helper from the source root. Replace `EXE`
+with the full executable path, quoted if it contains spaces.
 
-    $exe = (Resolve-Path "$EXE").Path
-    Get-CimInstance Win32_Process -Filter "Name = 'Telegram.exe'" |
-      Where-Object { $_.ExecutablePath -eq $exe } |
-      ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    python .agents/skills/process-inbox/scripts/workspace.py test-cleanup --exe EXE
+
+On Windows the helper verifies the matched process identity before stopping it. This command
+leaves the executable on disk.
 
 `taskkill /IM Telegram.exe /F` is forbidden here and anywhere else in this loop — it is image-name-wide
 and takes down the user's unrelated clients. Every "kill stragglers" / "taskkill" step below means
 this path-scoped kill. The workspace helper's `test-run` and `test-cleanup` commands implement it
-on every platform; prefer them over hand-written kill shell.
+on every platform. Before that kill and SETUP, `test-run` also waits out, or refuses to launch
+beside, any client on a copy of the same account keys, whatever its executable or portable root,
+and never stops it (**Account keys** under Run).
 
 **Account copies are not a network safety boundary.** Before launch, record the
 explicitly authorized account and environment, permitted operations, exact
@@ -798,7 +801,16 @@ command, environment, exit-code, log, artifact and control evidence.
     directly with the variable removed from the launched environment, also when the calling shell
     exported it, so Qt and AppKit activate the client at launch as before and the report keeps the
     client's `exit_code` - for a campaign whose subject is genuine OS activation (the real-focus
-    campaigns) and for control launches. Any other `EXE` - an executable outside a bundle, or one
+    campaigns) and for control launches. Under `--activate` macOS also checks privacy (TCC)
+    permissions, such as the microphone, against the app that started `test-run` (the terminal app,
+    or the app that runs the agent), not against the Telegram bundle: macOS treats that app as the
+    client's responsible process, so the client reads, requests and uses that app's permission. A
+    background launch makes Telegram its own responsible process, so the client gets Telegram's own
+    permission. A run whose result depends on Telegram's own privacy permission, such as the
+    microphone, must use the default launch, whose report reads `launch_method: "background"`
+    (`Telegram/SourceFiles/test/docs/launch.md`;
+    `2026/12/02/keep-a-muted-voice-chat-join-from-freezing-while-the-microphone-permission-is-undecided`,
+    Run 1). Any other `EXE` - an executable outside a bundle, or one
     that is not its bundle's main executable - is launched directly with the variable set, so
     AppKit's launch activation can still activate it. After a background launch the frontmost
     application keeps its key window, the client reads `QGuiApplication::applicationState()`

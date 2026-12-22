@@ -24,7 +24,7 @@ exists on macOS. Do not install tools merely to make a registry entry runnable.
 Read existing non-secret CMake cache and generated output metadata for the
 chosen tree; do not dump credential-bearing configuration. Confirm generator,
 source directory, architecture, Debug configuration, dependencies and targets.
-`Telegram/build/qt_version.py` declares Qt 6.12.0 for every platform (Qt 5 was
+`Telegram/build/qt_version.py` declares Qt 6.12.1 for every platform (Qt 5 was
 dropped upstream in 7.4.5); this is not installed-library evidence.
 `AGENTS.md` explains first configure versus preserving cached Qt on macOS.
 

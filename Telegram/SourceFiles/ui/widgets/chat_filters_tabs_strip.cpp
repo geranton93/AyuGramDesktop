@@ -57,6 +57,7 @@ struct State final {
 	rpl::lifetime rebuildLifetime;
 	rpl::lifetime titleIconsLifetime;
 	rpl::lifetime reorderLifetime;
+	std::vector<FilterId> unreadFilterIds;
 	rpl::event_stream<> titleIconResolved;
 	base::unique_qptr<Ui::PopupMenu> menu;
 
@@ -257,11 +258,15 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 	const auto reassignUnreadValue = [=] {
 		state->reorderLifetime.destroy();
 		const auto list = visibleFilters();
+		state->unreadFilterIds.clear();
+		state->unreadFilterIds.reserve(list.size());
 		auto includeMuted = Data::IncludeMutedCounterFoldersValue();
 		auto hideCounters = AyuSettings::getInstance().hideNotificationCountersValue();
 		for (auto i = 0; i < list.size(); i++) {
+			const auto id = list[i].id();
+			state->unreadFilterIds.push_back(id);
 			rpl::combine(
-				Data::UnreadStateValue(session, list[i].id()),
+				Data::UnreadStateValue(session, id),
 				rpl::duplicate(includeMuted),
 				rpl::duplicate(hideCounters)
 			) | rpl::on_next([=](
@@ -296,11 +301,6 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 
 			const auto filters = &session->data().chatsFilters();
 			const auto &list = filters->list();
-			if (!session->user()->isPremium() && !list.empty()) {
-				if (list[0].id() != FilterId()) {
-					filters->moveAllToFront();
-				}
-			}
 			const auto visibleList = visibleFilters();
 			if (oldPosition < 0
 				|| newPosition < 0
@@ -421,11 +421,22 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 		return list[index];
 	};
 
+	slider->lockedClicked() | rpl::on_next([=] {
+		controller->show(Box(FiltersLimitBox, session, std::nullopt));
+	}, slider->lifetime());
+
 	const auto rebuild = [=] {
-		const auto list = visibleFilters();
 		if (state->ignoreRefresh) {
 			return;
 		}
+		const auto filters = &session->data().chatsFilters();
+		const auto reorderAll = session->user()->isPremium();
+		if (!reorderAll
+			&& filters->has()
+			&& !AyuSettings::getInstance().hideAllChatsFolder()) {
+			filters->moveAllToFront();
+		}
+		const auto list = visibleFilters();
 		if (list.empty()) {
 			state->rebuildLifetime.destroy();
 			if (state->reorder) {
@@ -503,45 +514,47 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 				context,
 				paused);
 		slider->setSectionIcons(std::move(icons));
-		if (!sectionsChanged) {
+		const auto maxLimit = (reorderAll ? 1 : 0)
+			+ Data::PremiumLimits(session).dialogFiltersCurrent();
+		const auto &fullList = filters->list();
+		const auto hasAll = ranges::contains(
+			fullList,
+			FilterId(),
+			&Data::ChatFilter::id);
+		const auto premiumFrom = (reorderAll || !hasAll ? 0 : 1) + maxLimit;
+		const auto visiblePremiumFrom
+			= AyuFeatures::HiddenFolders::VisiblePremiumFrom(
+				accountId,
+				fullList,
+				premiumFrom);
+		slider->setLockedFrom((visiblePremiumFrom >= list.size())
+			? 0
+			: visiblePremiumFrom);
+		if (state->reorder) {
+			state->reorder->clearPinnedIntervals();
+			if (!reorderAll && list.front().id() == FilterId()) {
+				state->reorder->addPinnedInterval(0, 1);
+			}
+			state->reorder->addPinnedInterval(
+				visiblePremiumFrom,
+				std::max(1, int(list.size()) - visiblePremiumFrom));
+		}
+		const auto orderChanged = [=](
+				const std::vector<Data::ChatFilter> &list) {
+			return trackActiveFilterAndUnreadAndReorder
+				&& !ranges::equal(
+					list,
+					state->unreadFilterIds,
+					ranges::equal_to(),
+					&Data::ChatFilter::id);
+		};
+		if (!sectionsChanged && !orderChanged(list)) {
 			return;
 		}
 		state->rebuildLifetime.destroy();
 		slider->fitWidthToSections();
-		{
-			const auto reorderAll = session->user()->isPremium();
-			const auto maxLimit = (reorderAll ? 1 : 0)
-				+ Data::PremiumLimits(session).dialogFiltersCurrent();
-			const auto &fullList = session->data().chatsFilters().list();
-			const auto hasAll = ranges::find(
-				fullList,
-				FilterId(),
-				&Data::ChatFilter::id) != end(fullList);
-			const auto premiumFrom = (reorderAll || !hasAll ? 0 : 1)
-				+ maxLimit;
-			const auto visiblePremiumFrom =
-				AyuFeatures::HiddenFolders::VisiblePremiumFrom(
-					accountId,
-					fullList,
-					premiumFrom);
-			slider->setLockedFrom((visiblePremiumFrom >= list.size())
-				? 0
-				: visiblePremiumFrom);
-			slider->lockedClicked() | rpl::on_next([=] {
-				controller->show(Box(FiltersLimitBox, session, std::nullopt));
-			}, state->rebuildLifetime);
-			if (state->reorder) {
-				state->reorder->cancel();
-				state->reorder->clearPinnedIntervals();
-				if (!reorderAll) {
-					if (!list.empty() && list.front().id() == FilterId()) {
-						state->reorder->addPinnedInterval(0, 1);
-					}
-				}
-				state->reorder->addPinnedInterval(
-					visiblePremiumFrom,
-					std::max(1, int(list.size()) - visiblePremiumFrom));
-			}
+		if (state->reorder) {
+			state->reorder->cancel();
 		}
 		if (trackActiveFilterAndUnreadAndReorder) {
 			reassignUnreadValue();
@@ -599,6 +612,10 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 				if (!found) {
 					state->lastFilterId = fallback;
 					choose(fallback);
+				} else if (slider->reordering() && orderChanged(list)) {
+					state->lastFilterId = id;
+					slider->selectSection(-1);
+					state->reorder->cancel();
 				}
 				state->reorder->finishReordering();
 			}, state->rebuildLifetime);
@@ -640,10 +657,6 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 			state->reorder->start();
 		}
 	};
-	rpl::combine(
-		session->data().chatsFilters().changed(),
-		Data::AmPremiumValue(session) | rpl::to_empty
-	) | rpl::on_next(rebuild, wrap->lifetime());
 	session->data().chatsFilters().visibilityChanged()
 	| rpl::on_next(rebuild, wrap->lifetime());
 	state->titleIconResolved.events(
@@ -654,7 +667,11 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 		rebuild();
 		scrollToIndex(slider->activeSection(), anim::type::instant);
 	}, wrap->lifetime());
-	rebuild();
+	rpl::combine(
+		rpl::single(rpl::empty) | rpl::then(
+			session->data().chatsFilters().changed()),
+		Data::AmPremiumValue(session) | rpl::to_empty
+	) | rpl::on_next(rebuild, wrap->lifetime());
 
 	session->data().chatsFilters().isChatlistChanged(
 	) | rpl::on_next([=](FilterId id) {

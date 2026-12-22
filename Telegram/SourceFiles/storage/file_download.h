@@ -112,6 +112,7 @@ public:
 	[[nodiscard]] bool setDestinationFile(std::unique_ptr<QFile> file);
 	void permitLoadFromCloud();
 	void increaseLoadSize(int64 size, bool autoLoading);
+	void decodeImageInBackground();
 
 	void start();
 	void cancel();
@@ -145,6 +146,8 @@ protected:
 	};
 
 	void readImage() const;
+	void decodeImageAndFinish();
+	void notifyFinished();
 
 	bool checkForOpen();
 	bool tryLoadLocal();
@@ -179,6 +182,8 @@ protected:
 	QFile _file;
 	std::unique_ptr<QFile> _externalFile;
 	bool _fileIsOpen = false;
+	bool _decodeImageInBackground = false;
+	mutable bool _imageRead = false;
 
 	LoadToCacheSetting _toCache;
 	LoadFromCloudSetting _fromCloud;

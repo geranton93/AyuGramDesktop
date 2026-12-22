@@ -21,11 +21,14 @@ exclusively AI workflow or infrastructure, and forbid it for product or mixed
 commits.
 
 Apply the shared source-lineage gate before Phase 1 and pass explicit source
-task requirements to `start` or `retry`. A pre-Phase-1 mismatch returns the
-clean routing stop to the caller without integrating history or publishing a
-Block. A mismatch first established after Phase 1 publishes the shared clean
-task-local Block; it never becomes a cherry-pick, rebase, merge, backport, or
-branch-sync operation inside this command.
+task requirements to `start` or `retry`. A pre-Phase-1 mismatch never
+publishes a Block: in a delegated invocation return the clean routing stop to
+the scheduler, in a direct one bring the existing commits to the project
+branch yourself, as the shared `continue` skill's "Bring in missing
+prerequisites" describes, and start the task. A mismatch first established
+after Phase 1 publishes the shared clean task-local Block; it never becomes a
+cherry-pick, rebase, merge, backport, or branch-sync operation inside the
+started task.
 
 Delegate phases with synchronous foreground Agent calls per the adapter; leaf
 phase agents receive self-contained prompts and are not told to read the

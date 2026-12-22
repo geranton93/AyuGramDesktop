@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 DATABASE = ROOT / "Telegram" / "SourceFiles" / "ayu" / "data" / "ayu_database.cpp"
+OWNER = ROOT / "Telegram" / "SourceFiles" / "ayu" / "data" / "archive_owner.h"
 STORAGE = ROOT / "Telegram" / "SourceFiles" / "ayu" / "data" / "messages_storage.cpp"
 
 FIRST_RELEASE_COLUMNS = {
@@ -72,12 +73,25 @@ class ArchiveSchemaTests(unittest.TestCase):
     def test_archive_rows_are_scoped_to_an_account(self):
         self.assertIn("accountId", self.tables["DeletedMessage"])
         self.assertIn("accountId", self.tables["EditedMessage"])
+        owner = OWNER.read_text(encoding="utf-8")
+        self.assertIn("&Message::accountId", owner)
+        self.assertIn("is_equal(account, accountId)", owner)
+        # Every query that selects rows of a dialog must also be limited to
+        # the account that archived them.
         for table in ("DeletedMessage", "EditedMessage"):
-            self.assertIn(
-                f"column<{table}>(&{table}::accountId)",
-                self.source,
-                f"{table} queries are not scoped by account",
-            )
+            by_dialog = f"column<{table}>(&{table}::dialogId) =="
+            clauses = [
+                clause
+                for clause in self.source.split("where(")[1:]
+                if by_dialog in clause
+            ]
+            self.assertTrue(clauses, f"no {table} queries found")
+            for clause in clauses:
+                self.assertIn(
+                    f"ArchiveOwnedBy<{table}>(",
+                    clause[:clause.index(by_dialog)],
+                    f"a {table} query is not scoped by account",
+                )
 
     def test_writes_record_the_account(self):
         storage = STORAGE.read_text(encoding="utf-8")

@@ -16,8 +16,8 @@ the run. Append and implement only new follow-up tasks routed from results
 produced by this invocation, including their transitive discovered follow-ups.
 Preserve the shared skill's source-project inheritance rule; detaching a
 follow-up requires its affirmative independence test. Continue until that
-frozen-and-derived batch reaches the scheduler's normal stop condition or a
-global hard stop.
+frozen-and-derived batch reaches the scheduler's normal stop condition, a
+recoverable hard stop, or a global hard stop.
 
 Apply the shared `split-required` result and routing phase. A performer publishes
 that state; this parent launches one fresh foreground split Agent that reads the
@@ -42,7 +42,7 @@ active task per the shared skill's concurrent lane. Give it the effective
 frozen batch, keep its queue scan and merge reasoning outside this scheduler
 context, and require it to read the complete shared consolidation reference.
 Never run consolidation inside the performer or discovery-routing Agent, and
-keep at most one consolidation in flight.
+keep at most one routing or consolidation Agent in flight.
 
 Every inbox worker, performer, split-routing Agent, discovered-task routing
 Agent, and pending-task consolidation Agent must be told in its initial prompt

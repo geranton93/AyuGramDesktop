@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import base64
 import contextlib
 import datetime
 import io
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import plistlib
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -1921,6 +1923,7 @@ def run_test_run(exe, run_dir, **overrides):
 		"wait_idle": None,
 		"wait_idle_max": workspace.WAIT_IDLE_MAX_DEFAULT,
 		"activate": False,
+		"window": None,
 		"env": None,
 	}
 	arguments.update(overrides)
@@ -2312,6 +2315,7 @@ class MechanicsTest(unittest.TestCase):
 				"name": "cmake.exe",
 				"executable": "C:/Tools/cmake.exe",
 				"command_line": f"cmake --build {build.as_posix()}",
+				"created": 1010,
 			},
 			{
 				"pid": 11,
@@ -2319,6 +2323,7 @@ class MechanicsTest(unittest.TestCase):
 				"name": "cl.exe",
 				"executable": "C:/Tools/cl.exe",
 				"command_line": "cl @compile.rsp",
+				"created": 1011,
 			},
 			{
 				"pid": 12,
@@ -2326,6 +2331,7 @@ class MechanicsTest(unittest.TestCase):
 				"name": "mspdbsrv.exe",
 				"executable": "C:/Tools/mspdbsrv.exe",
 				"command_line": "mspdbsrv.exe",
+				"created": 1012,
 			},
 			{
 				"pid": 13,
@@ -2333,6 +2339,7 @@ class MechanicsTest(unittest.TestCase):
 				"name": "devenv.exe",
 				"executable": "C:/Tools/devenv.exe",
 				"command_line": "devenv.exe",
+				"created": 1013,
 			},
 			{
 				"pid": 14,
@@ -2340,6 +2347,7 @@ class MechanicsTest(unittest.TestCase):
 				"name": "Telegram.exe",
 				"executable": str(exe),
 				"command_line": str(exe),
+				"created": 1014,
 			},
 			{
 				"pid": 15,
@@ -2347,14 +2355,21 @@ class MechanicsTest(unittest.TestCase):
 				"name": "Telegram.exe",
 				"executable": "C:/Users/test/Telegram Desktop/Telegram.exe",
 				"command_line": "Telegram.exe",
+				"created": 1015,
 			},
 		]
-		selected = workspace.recoverable_build_processes(
-			records,
-			build,
-			exe,
-			{12, 13},
-		)
+		with mock.patch.object(
+			workspace,
+			"process_sequence_number",
+			create=True,
+			side_effect=lambda pid, created: created,
+		):
+			selected = workspace.recoverable_build_processes(
+				records,
+				build,
+				exe,
+				{12: 1012, 13: 1013},
+			)
 		self.assertEqual(
 			{process["pid"]: process["reason"] for process in selected},
 			{
@@ -2362,6 +2377,104 @@ class MechanicsTest(unittest.TestCase):
 				11: "verified-build-process-descendant",
 				12: "direct-build-artifact-holder",
 				14: "exact-checkout-executable",
+			},
+		)
+
+	def test_build_lock_recovery_skips_another_build_trees_processes(self):
+		build = Path(
+			"C:/Telegram/twin/out" if os.name == "nt" else "/Telegram/twin/out"
+		)
+		root = build.as_posix()
+		windows = root.replace("/", "\\")
+		checkout = build.parent.as_posix()
+		project = "Telegram/Telegram.vcxproj"
+		commands = {
+			20: f"MSBuild.exe {checkout}/out-timing/{project} -m",
+			21: "cl.exe @compile.rsp",
+			22: f'MSBuild.exe "{checkout}/out timing/{project}"',
+			23: f"MSBuild.exe {root}/../out-timing/{project}",
+			24: subprocess.list2cmdline([
+				"cmake.exe",
+				f"{checkout}/out\u00a0timing/{project}",
+			]),
+			25: subprocess.list2cmdline([
+				"MSBuild.exe",
+				f'/p:Note="{checkout}/out timing/{project}"',
+			]),
+			26: subprocess.list2cmdline([
+				"cmake.exe",
+				f"-DNOTE=built from {root}/Telegram",
+			]),
+			30: f"cmake.exe --build {root} --config Debug",
+			31: f'MSBuild.exe "{root}/{project}"',
+			32: f'link.exe @"{root}/Telegram/link.rsp"',
+			33: f'cl.exe /Fo"{windows}\\Telegram\\Debug\\\\" /c',
+			34: subprocess.list2cmdline([
+				"cmake.exe",
+				'-DNOTE=say "hi',
+				f"-B{root}",
+				f"-S{checkout}",
+			]),
+			35: f"link.exe {windows}\\Debug\\*.obj",
+			40: subprocess.list2cmdline([
+				"cmake.exe",
+				f"-S{checkout}",
+				f"-B{checkout}/out-timing",
+				f"-DCMAKE_PREFIX_PATH={checkout}/out-timing"
+				";D:/sdk/../../out/deps",
+			]),
+			41: "MSBuild.exe cmTC_1.vcxproj",
+			42: subprocess.list2cmdline([
+				"MSBuild.exe",
+				f"{checkout}/out-timing/Telegram/gen/ui/Telegram.vcxproj",
+				f"/p:OutDir={checkout}/out-timing/"
+				",IntDir=../../../out/obj/",
+			]),
+			43: "cl.exe @compile.rsp",
+			44: subprocess.list2cmdline([
+				"MSBuild.exe",
+				f"{checkout}/out-timing/Telegram/gen/ui/Telegram.vcxproj",
+				f"/dl:{checkout}/out-timing/Central.dll"
+				"*../../../out/Forward.dll",
+			]),
+			45: "cl.exe @compile.rsp",
+			46: subprocess.list2cmdline([
+				"cmake.exe",
+				f"-S{checkout}",
+				f"-B{checkout}/out-timing",
+				f"-DCMAKE_PREFIX_PATH={root}/..;{checkout}/out-timing/deps",
+			]),
+			47: "MSBuild.exe ALL_BUILD.vcxproj",
+			48: "cl.exe @compile.rsp",
+		}
+		records = [
+			{
+				"pid": pid,
+				"parent_pid": {
+					21: 20, 41: 40, 43: 42, 45: 44, 47: 46, 48: 47,
+				}.get(pid, 1),
+				"name": command_line.split()[0].casefold(),
+				"executable": "C:/Tools/" + command_line.split()[0],
+				"command_line": command_line,
+				"created": 1000 + pid,
+			}
+			for pid, command_line in commands.items()
+		]
+		selected = workspace.recoverable_build_processes(
+			records,
+			build,
+			build / "Debug/Telegram.exe",
+			{},
+		)
+		self.assertEqual(
+			{process["pid"]: process["reason"] for process in selected},
+			{
+				30: "exact-build-tree-command",
+				31: "exact-build-tree-command",
+				32: "exact-build-tree-command",
+				33: "exact-build-tree-command",
+				34: "exact-build-tree-command",
+				35: "exact-build-tree-command",
 			},
 		)
 
@@ -2381,23 +2494,39 @@ class MechanicsTest(unittest.TestCase):
 			obj.parent.mkdir(parents=True)
 			exe.write_bytes(b"exe")
 			obj.write_bytes(b"obj")
-			records = [{
-				"pid": 22,
-				"parent_pid": 1,
-				"name": "mspdbsrv.exe",
-				"executable": "C:/Tools/mspdbsrv.exe",
-				"command_line": "mspdbsrv.exe",
-			}]
+			records = [
+				{
+					"pid": 21,
+					"parent_pid": 1,
+					"name": "Telegram.exe",
+					"executable": str(exe),
+					"command_line": str(exe),
+					"created": 1021,
+				},
+				{
+					"pid": 22,
+					"parent_pid": 1,
+					"name": "mspdbsrv.exe",
+					"executable": "C:/Tools/mspdbsrv.exe",
+					"command_line": "mspdbsrv.exe",
+					"created": 1022,
+				},
+			]
 			with (
 				mock.patch.object(
 					workspace,
-					"kill_processes_with_executable",
+					"processes_with_executable",
 					return_value=[21],
 				),
 				mock.patch.object(
 					workspace,
+					"windows_process_snapshot",
+					return_value=(0, {21: {"created": 1021}}),
+				),
+				mock.patch.object(
+					workspace,
 					"locking_process_ids",
-					side_effect=[([22], None), ([], None)],
+					side_effect=[({22: 1022}, None), ({}, None)],
 				),
 				mock.patch.object(
 					workspace,
@@ -2407,12 +2536,10 @@ class MechanicsTest(unittest.TestCase):
 				mock.patch.object(
 					workspace,
 					"terminate_process_ids",
-					return_value=[{
-						**records[0],
-						"reason": "direct-build-artifact-holder",
-						"stopped": True,
-						"error": None,
-					}],
+					side_effect=lambda processes: [
+						{**process, "stopped": True, "error": None}
+						for process in processes
+					],
 				) as terminate,
 			):
 				result = run_command(
@@ -2436,8 +2563,11 @@ class MechanicsTest(unittest.TestCase):
 			self.assertFalse(exe.exists())
 			self.assertFalse(obj.exists())
 			self.assertEqual(
-				{process["pid"] for process in terminate.call_args.args[0]},
-				{22},
+				[
+					{process["pid"] for process in call.args[0]}
+					for call in terminate.call_args_list
+				],
+				[{21}, {22}],
 			)
 
 	def test_build_lock_recovery_rejects_artifact_outside_build_tree(self):
@@ -2623,6 +2753,29 @@ class MechanicsTest(unittest.TestCase):
 				)
 				self.assertEqual(result["launch_activation"], "suppressed")
 				self.assertEqual(result["verdict_hint"], "complete")
+
+	def test_test_run_window_selection(self):
+		variable = "TDESKTOP_TEST_WINDOW"
+		for options, expected in (
+			({"window": "native"}, "native"),
+			({"window": "hidden"}, "hidden"),
+			({"activate": True}, "native"),
+		):
+			with self.subTest(options=options), tempfile.TemporaryDirectory() as temporary:
+				root = Path(temporary).resolve()
+				debug = make_portable_root(root)
+				exe = write_argv_recording_exe(
+					debug / "Telegram",
+					env_names=(variable, workspace.LAUNCH_ACTIVATION_VARIABLE),
+				)
+				run_dir = root / "run1"
+				run_test_run(exe, run_dir, **options)
+				self.assertEqual(read_recorded_env(run_dir), {
+					variable: expected,
+					workspace.LAUNCH_ACTIVATION_VARIABLE: (
+						None if options.get("activate") else "1"
+					),
+				})
 
 	def test_test_run_activate_lets_the_launch_activate_the_client(self):
 		variable = workspace.LAUNCH_ACTIVATION_VARIABLE

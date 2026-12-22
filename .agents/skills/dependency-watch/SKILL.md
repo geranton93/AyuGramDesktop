@@ -5,7 +5,7 @@ description: Audit Telegram Desktop dependencies on freshly fetched origin/dev f
 
 # Dependency watch
 
-Produce an advisory report about dependencies consumed by `origin/dev`. This
+Produce an advisory report about dependencies consumed by `private/alpha`. This
 workflow does not bump dependencies, build Telegram, create queue records, commit,
 push, open PRs, or apply backports. Those are separate implementation requests.
 
@@ -17,7 +17,7 @@ Run from the repository root:
 python3 .agents/skills/dependency-watch/scripts/watch.py snapshot
 ```
 
-The helper fetches only `origin/dev`, resolves it once, and reads Git blobs at
+The helper fetches only `private/alpha`, resolves it once, and reads Git blobs at
 that exact commit without switching branches or touching working files. It
 prints the snapshot directory and report storage root. A failed fetch is a
 failed current check; do not present an older remote ref as freshly checked.
@@ -124,7 +124,7 @@ of recent commit subjects does not complete a security review of an older tail.
 Save `report.md` and `findings.json` beside that run's snapshot, then replace
 `latest.md` and `latest.json` in the storage root using temporary files and atomic
 rename. Preserve prior run reports. Date reports in Asia/Dubai and give the exact
-`origin/dev` commit, fetch time, and whether the audit was complete or partial.
+`private/alpha` commit, fetch time, and whether the audit was complete or partial.
 
 Use two main blocks, in this order:
 

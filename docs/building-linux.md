@@ -14,7 +14,7 @@ To use the prebuilt Telegram Desktop image, set the image name as follows. Docke
 
     AYUGRAM_BUILD_IMAGE=ghcr.io/telegramdesktop/tdesktop/centos_env:latest
 
-To build the image locally, install [Poetry](https://python-poetry.org) and run the following commands from ***BuildPath***.
+To build the image locally, install Python 3 and Jinja2 (the `python3-jinja2` package on Debian and Ubuntu) and run the following commands from ***BuildPath***.
 
     ./tdesktop/Telegram/build/prepare/linux.sh
     AYUGRAM_BUILD_IMAGE=tdesktop:centos_env

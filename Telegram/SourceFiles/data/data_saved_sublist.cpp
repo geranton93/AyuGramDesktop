@@ -27,9 +27,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
 
+#include <QtGui/QPainter>
+
 // AyuGram includes
 #include "ayu/ayu_settings.h"
-
 
 namespace Data {
 namespace {
@@ -986,7 +987,7 @@ int SavedSublist::chatListNameVersion() const {
 }
 
 void SavedSublist::paintUserpic(
-		Painter &p,
+		QPainter &p,
 		Ui::PeerUserpicView &view,
 		const Dialogs::Ui::PaintContext &context) const {
 	_sublistHistory->paintUserpic(p, view, context);

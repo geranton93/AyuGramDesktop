@@ -37,7 +37,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
-#include "mainwindow.h"
 #include "media/audio/media_audio.h"
 #include "media/clip/media_clip_reader.h"
 #include "media/player/media_player_instance.h"
@@ -48,17 +47,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/view/media_view_playback_progress.h"
 #include "media/media_common.h"
 #include "storage/storage_account.h"
-#include "ui/boxes/confirm_box.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/chat/chat_style.h"
-#include "ui/effects/path_shift_gradient.h"
 #include "ui/effects/spoiler_mess.h"
 #include "ui/image/image.h"
 #include "ui/text/format_values.h"
 #include "ui/cached_round_corners.h"
 #include "ui/grouped_layout.h"
 #include "ui/painter.h"
-#include "ui/power_saving.h"
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
@@ -603,7 +599,7 @@ bool Gif::hideMessageText() const {
 	return _data->isVideoMessage();
 }
 
-void Gif::draw(Painter &p, const PaintContext &context) const {
+void Gif::draw(QPainter &p, const PaintContext &context) const {
 	if (width() < st::msgPadding.left() + st::msgPadding.right() + 1) return;
 
 	_smallGroupPart = false;
@@ -950,7 +946,13 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 			Ui::FillRoundRect(p, style::rtlrect(statusX - st::msgDateImgPadding.x(), statusY - st::msgDateImgPadding.y(), statusW, statusH, width()), sti->msgServiceBg, sti->msgServiceBgCornersSmall);
 			p.setFont(st::normalFont);
 			p.setPen(st->msgServiceFg());
-			p.drawTextLeft(statusX, statusY, width(), statusText, statusW - 2 * st::msgDateImgPadding.x());
+			Ui::DrawTextLeft(
+				p,
+				statusX,
+				statusY,
+				width(),
+				statusText,
+				statusW - 2 * st::msgDateImgPadding.x());
 			if (mediaUnread) {
 				p.setPen(Qt::NoPen);
 				p.setBrush(st->msgServiceFg());
@@ -1025,10 +1027,17 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 			const auto textx = rectx + st::msgReplyPadding.left();
 			const auto textw = rectw - st::msgReplyPadding.left() - st::msgReplyPadding.right();
 			if (forwarded) {
-				p.setTextPalette(st->serviceTextPalette());
-				auto breakEverywhere = (forwardedHeightReal > forwardedHeight);
-				forwarded->text.drawElided(p, textx, recty + st::msgReplyPadding.top(), textw, kMaxGifForwardedBarLines, style::al_left, 0, -1, 0, breakEverywhere);
-				p.restoreTextPalette();
+				forwarded->text.draw(
+					p,
+					{
+						.position = QPoint(
+							textx,
+							recty + st::msgReplyPadding.top()),
+						.availableWidth = textw,
+						.palette = &st->serviceTextPalette(),
+						.paused = context.paused,
+						.elisionLines = kMaxGifForwardedBarLines,
+					});
 
 				const auto skip = std::min(
 					forwarded->text.countHeight(textw),
@@ -1036,7 +1045,12 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 				recty += skip;
 			} else if (via) {
 				p.setFont(st::msgServiceNameFont);
-				p.drawTextLeft(textx, recty + st::msgReplyPadding.top(), 2 * textx + textw, via->text);
+				Ui::DrawTextLeft(
+					p,
+					textx,
+					recty + st::msgReplyPadding.top(),
+					2 * textx + textw,
+					via->text);
 				int skip = st::msgServiceNameFont->height + (reply ? st::msgReplyPadding.top() : 0);
 				recty += skip;
 			}
@@ -1126,7 +1140,7 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 }
 
 void Gif::paintTranscribe(
-		Painter &p,
+		QPainter &p,
 		int x,
 		int y,
 		bool right,
@@ -1143,7 +1157,7 @@ void Gif::paintTranscribe(
 }
 
 void Gif::paintTimestampMark(
-		Painter &p,
+		QPainter &p,
 		QRect rthumb,
 		std::optional<Ui::BubbleRounding> rounding) const {
 	if (_videoTimestamp <= 0 && _videoPosition < crl::time(200)) {
@@ -1160,7 +1174,7 @@ void Gif::paintTimestampMark(
 }
 
 void Gif::paintRoundPlaybackProgress(
-		Painter &p,
+		QPainter &p,
 		const PaintContext &context,
 		QRect rthumb,
 		bool inTTLViewer) const {
@@ -1176,7 +1190,7 @@ void Gif::paintRoundPlaybackProgress(
 }
 
 void Gif::drawSpoilerTag(
-		Painter &p,
+		QPainter &p,
 		QRect rthumb,
 		const PaintContext &context,
 		Fn<QImage()> generateBackground) const {
@@ -1239,6 +1253,11 @@ void Gif::validateThumbCache(
 			&& (normal->width() < kUseNonBlurredThreshold)
 			&& (normal->height() < kUseNonBlurredThreshold))
 		: !videothumb;
+	const auto empty = !normal
+		&& !videothumb
+		&& !(_videoCoverMedia
+			? _videoCoverMedia->thumbnailInline()
+			: _dataMedia->thumbnailInline());
 	const auto ratio = style::DevicePixelRatio();
 	const auto scaled = ScaledInstantViewMediaSize(
 		outer,
@@ -1246,6 +1265,7 @@ void Gif::validateThumbCache(
 	if (_thumbCache.size() == (scaled * ratio)
 		&& _thumbCacheRounding == rounding
 		&& _thumbCacheBlurred == blurred
+		&& _thumbCacheEmpty == empty
 		&& _thumbIsEllipse == isEllipse) {
 		return;
 	}
@@ -1255,6 +1275,8 @@ void Gif::validateThumbCache(
 		: Images::Round(std::move(cache), MediaRoundingMask(rounding));
 	_thumbCacheRounding = rounding;
 	_thumbCacheBlurred = blurred;
+	_thumbCacheEmpty = empty;
+	_thumbIsEllipse = isEllipse;
 }
 
 QImage Gif::prepareThumbCache(QSize outer) const {
@@ -1339,7 +1361,7 @@ void Gif::validateSpoilerImageCache(
 }
 
 void Gif::drawCornerStatus(
-		Painter &p,
+		QPainter &p,
 		const PaintContext &context,
 		QPoint position) const {
 	if (!needCornerStatusDisplay()) {
@@ -1772,7 +1794,7 @@ QSize Gif::sizeForGrouping(int width) const {
 }
 
 void Gif::drawGrouped(
-		Painter &p,
+		QPainter &p,
 		const PaintContext &context,
 		const QRect &geometry,
 		RectParts sides,

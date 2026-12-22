@@ -312,7 +312,7 @@ jobs:
           # Xcode signs nothing: the next step signs the bundle inside-out,
           # and TelegramWidgetHelper is signed by its own POST_BUILD command
           # before its identity is recorded in Telegram.
-          QT=6.12.0 cmake "${args[@]}" \
+          QT=6.12.1 cmake "${args[@]}" \
             -DPython3_EXECUTABLE="$(command -v python3)" \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
             -DTDESKTOP_CARGO="$TDESKTOP_CARGO" \
@@ -553,7 +553,7 @@ jobs:
           git config --global user.name 'AyuGram CI'
           git config --global user.email 'ci@ayugram.local'
           $env:Platform = '${{ matrix.platform }}'
-          $env:QT = '6.12.0'
+          $env:QT = '6.12.1'
           python Telegram/build/prepare/prepare.py silent
           if ($LASTEXITCODE -ne 0) { throw 'prepare.py failed' }
 
@@ -601,7 +601,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:Platform = '${{ matrix.platform }}'
-          $env:QT = '6.12.0'
+          $env:QT = '6.12.1'
           $release = Join-Path $env:GITHUB_WORKSPACE 'out\Release'
           if (-not $env:TDESKTOP_CARGO) { throw 'The prepared cargo was not recorded' }
           cmake -S . -B out -G '${{ matrix.cmake_generator }}' -A '${{ matrix.cmake_arch }}' `
@@ -631,7 +631,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:Platform = '${{ matrix.platform }}'
-          $env:QT = '6.12.0'
+          $env:QT = '6.12.1'
           $version = '${{ needs.preflight.outputs.version_string }}'
           $versionFull = '${{ needs.preflight.outputs.version_full }}'
           $suffix = '${{ needs.preflight.outputs.suffix }}'
@@ -771,8 +771,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m pip install --user --break-system-packages poetry
-          export PATH="$HOME/.local/bin:$PATH"
+          python3 -m pip install --user --break-system-packages jinja2
           Telegram/build/prepare/linux.sh
 
       - name: Build Linux binaries in the pinned toolchain

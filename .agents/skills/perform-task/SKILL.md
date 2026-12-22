@@ -104,7 +104,12 @@ Inspect the resolved task, readiness, `other_active_task`, status, and owner.
   Continue from the first incomplete validated boundary. This creates no
   `Resume` commit.
 - If it is already `in-progress` and owned by this checkout, resume it without
-  another state commit.
+  another state commit. First, before its `project-switch` and unless a
+  `continue` scheduler already did, check its phase logs for writers that an
+  earlier stop left running, as `continue`'s
+  [Resume active batch work](../continue/SKILL.md#1-resume-active-batch-work)
+  says. While any may still run, report a recoverable hard stop without
+  switching branches or resuming the phase.
 
 Refresh with `resolve` after each mutation. The source pipeline begins only
 after the slot state shows this task `in-progress` for this checkout. For a new
@@ -113,13 +118,18 @@ task, canonical master must already contain its `Start` commit.
 A source-lineage mismatch found before Phase 1 is a pre-phase routing stop, not
 a task `Block`: create no phase artifacts, source edits, retained commit, or
 integration task. Return the lineage report to the `continue` scheduler, which
-may safely switch an existing local branch and resume. In a direct interactive
-invocation, report it and ask the human. If the mismatch is first discovered
+brings the existing commits to the project branch, or switches a legacy task
+to a compatible local branch, and resumes. In a direct interactive invocation
+do that yourself, as
+[Bring in missing prerequisites](../continue/SKILL.md#bring-in-missing-prerequisites)
+describes, then start the task; ask the human only when that section says it
+cannot be done. If the mismatch is first discovered
 only after Phase 1 has completed, restore every owned/disposable source change
 to a clean boundary and publish a genuine `blocked` result naming the exact
 missing source task and appropriate branch evidence. Do not cherry-pick,
-rebase, merge, or manufacture the prerequisite. This blocker is task-local;
-the scheduler may continue work that does not depend on it.
+rebase, merge, or manufacture the prerequisite inside a started task. This
+blocker is task-local; the scheduler brings in commits that exist and retries
+the task, or continues work that does not depend on it.
 
 ## Run and publish
 
