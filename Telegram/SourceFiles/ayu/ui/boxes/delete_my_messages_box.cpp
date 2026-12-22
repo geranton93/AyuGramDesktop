@@ -281,8 +281,10 @@ void RunDelete(
 				.handleFloodErrors()
 				.send();
 		} else {
+			// On purpose without f_revoke: a bulk run must not remove the
+			// messages for every participant of a basic group.
 			api->request(MTPmessages_DeleteMessages(
-				MTP_flags(MTPmessages_DeleteMessages::Flag::f_revoke),
+				MTP_flags(0),
 				MTP_vector<MTPint>(ids)))
 				.done(done)
 				.fail(fail)
