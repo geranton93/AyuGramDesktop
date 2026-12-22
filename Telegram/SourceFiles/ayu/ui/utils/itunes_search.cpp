@@ -778,7 +778,6 @@ QImage FetchCover(const QString &performer, const QString &title, int sizeHintPx
 			return entry->image;
 		}
 	}
-	}
 
 	const auto tracks = fetchTracks(perf, titl, key, timeoutMs);
 	if (tracks.isEmpty()) return {};

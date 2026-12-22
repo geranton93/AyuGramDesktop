@@ -26,6 +26,6 @@ void FillRemoveMediaBox(
 	not_null<Ui::GenericBox*> box,
 	not_null<PeerData*> peer,
 	not_null<Window::SessionController*> controller,
-	Data::ForumTopic *topic);
+	MsgId topicRootId);
 
 } // namespace AyuUi

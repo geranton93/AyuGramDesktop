@@ -14,6 +14,8 @@
 #include "base/weak_qptr.h"
 #include "data/data_channel.h"
 #include "data/data_session.h"
+#include "history/history.h"
+#include "history/history_item.h"
 #include "main/main_session.h"
 #include "mtproto/sender.h"
 #include "styles/style_boxes.h"
@@ -280,7 +282,7 @@ void RunDelete(
 				.send();
 		} else {
 			api->request(MTPmessages_DeleteMessages(
-				MTP_flags(0),
+				MTP_flags(MTPmessages_DeleteMessages::Flag::f_revoke),
 				MTP_vector<MTPint>(ids)))
 				.done(done)
 				.fail(fail)
@@ -332,8 +334,9 @@ void SearchOwn(
 				tr::now,
 				lt_count1,
 				QString::number(kMaxCollectedMessages)));
-			*keepAlive = nullptr;
 			RunDelete(current, peerId, api, collected, state);
+			// This destroys the closure being executed with its captures.
+			*keepAlive = nullptr;
 			return;
 		}
 		using Flag = MTPmessages_Search::Flag;
@@ -417,8 +420,9 @@ void SearchOwn(
 						}
 					} else if (batchCount == kBatchLimit
 						&& minId > MsgId(1)
-						&& minId > offsetId) {
-						(*keepAlive)(minId - MsgId(1));
+						&& (!offsetId || minId < offsetId)) {
+						// The offset message itself is not included.
+						(*keepAlive)(minId);
 					} else {
 						*keepAlive = nullptr;
 						if (const auto current = weakSession.get()) {

@@ -456,6 +456,8 @@ void AddRemoveMediaAction(
 			return;
 		}
 	}
+	// The topic may be destroyed before the action is chosen.
+	const auto topicRootId = topic ? topic->rootId() : MsgId();
 	addCallback({
 		.text = tr::ayu_RemoveMediaMenu(tr::now),
 		.handler = [=] {
@@ -466,7 +468,7 @@ void AddRemoveMediaAction(
 				FillRemoveMediaBox,
 				peerData,
 				sessionController,
-				topic));
+				topicRootId));
 		},
 		.icon = &st::menuIconClearAttention,
 		.isAttention = true,
@@ -923,14 +925,22 @@ void AddRepeatMessageAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item, Hi
 								currentItem->originalText().entities),
 						};
 					}
-					if (media) {
-						if (const auto photo = media->photo()) {
-							Api::SendExistingPhoto(std::move(message), photo);
-						} else if (const auto document = media->document()) {
-							Api::SendExistingDocument(std::move(message), document);
-						}
-					} else {
+					// A link preview is a part of the text message.
+					if (!media || media->webpage()) {
 						session->api().sendMessage(std::move(message));
+					} else if (const auto photo = media->photo()) {
+						Api::SendExistingPhoto(std::move(message), photo);
+					} else if (const auto document = media->document()) {
+						Api::SendExistingDocument(std::move(message), document);
+					} else {
+						// Polls, contacts, locations and so on.
+						session->api().forwardMessages(
+							history->resolveForwardDraft(Data::ForwardDraft{
+								.ids = MessageIdsList{ itemId },
+								.options = Data::ForwardOptions::NoSenderNames,
+							}),
+							action,
+							[] {});
 					}
 				}
 			} else {

@@ -123,10 +123,14 @@ void ThemeSelectorBox::setupContent() {
 
 	_controller->session().data().cloudThemes().refresh();
 
+	// Only the latest choice may be applied when its download finishes.
+	const auto pendingTheme = lifetime().make_state<rpl::lifetime>();
+
 	AyuFeatures::MessageShot::themeChosen(
 	) | rpl::on_next(
 		[=](Data::CloudTheme theme)
 		{
+			pendingTheme->destroy();
 			const auto document = _controller->session().data().document(theme.documentId);
 			const auto documentView = document->createMediaView();
 
@@ -160,12 +164,12 @@ void ThemeSelectorBox::setupContent() {
 					[=]
 					{
 						return documentView->loaded();
-					}) | rpl::on_next(
+					}) | rpl::take(1) | rpl::on_next(
 					[=]
 					{
 						innerCallback();
 					},
-					lifetime());
+					*pendingTheme);
 			}
 		},
 		lifetime());
@@ -173,6 +177,7 @@ void ThemeSelectorBox::setupContent() {
 	AyuFeatures::MessageShot::paletteChosen(
 	) | rpl::on_next([=](const auto &palette)
 							 {
+								 pendingTheme->destroy();
 								 const auto type = AyuFeatures::MessageShot::getSelectedFromDefault();
 								 const auto name = (type != Window::Theme::EmbeddedType(-1))
 									 ? AyuFeatures::MessageShot::embeddedThemeDisplayName(type)

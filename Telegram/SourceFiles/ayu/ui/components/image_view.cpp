@@ -118,7 +118,7 @@ void ImageView::setBackground(Fn<QImage(QSize)> render) {
 }
 
 void ImageView::paintEvent(QPaintEvent *e) {
-	Painter p(this);
+	QPainter p(this);
 
 	if (!renderBackground) {
 		p.fillRect(rect(), AyuFeatures::MessageShot::makeDefaultBackgroundColor());

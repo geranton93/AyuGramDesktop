@@ -151,7 +151,7 @@ void MessagePreview::paintEvent(QPaintEvent *e) {
 		return;
 	}
 
-	auto p = Painter(this);
+	auto p = QPainter(this);
 	p.setClipRect(e->rect());
 	Window::SectionWidget::PaintBackground(
 		p,

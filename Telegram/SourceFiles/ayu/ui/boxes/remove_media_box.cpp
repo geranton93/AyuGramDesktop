@@ -467,20 +467,20 @@ void SearchAndDelete(
 				return;
 			}
 			if (!IsAlive(*state)) {
-				*keepAlive = nullptr;
 				finishOne();
+				*keepAlive = nullptr; // Destroys the running closure.
 				return;
 			}
 			const auto current = weakSession.get();
 			if (!current) {
-				*keepAlive = nullptr;
 				finishOne();
+				*keepAlive = nullptr; // Destroys the running closure.
 				return;
 			}
 			const auto currentPeer = current->data().peer(peerId);
 			if (*stopSearch) {
-				*keepAlive = nullptr;
 				finishOne();
+				*keepAlive = nullptr; // Destroys the running closure.
 				return;
 			}
 			if (collected->size() >= kMaxCollectedMessages
@@ -491,8 +491,8 @@ void SearchAndDelete(
 					tr::now,
 					lt_count1,
 					QString::number(kMaxCollectedMessages)));
-				*keepAlive = nullptr;
 				finishOne();
+				*keepAlive = nullptr; // Destroys the running closure.
 				return;
 			}
 			using Flag = MTPmessages_Search::Flag;
@@ -515,19 +515,19 @@ void SearchAndDelete(
 				MTP_long(0)))
 				.done([=](const MTPmessages_Messages &result) {
 					if (!IsAlive(*state)) {
-						*keepAlive = nullptr;
 						finishOne();
+						*keepAlive = nullptr; // Destroys the running closure.
 						return;
 					}
 					const auto current = weakSession.get();
 					if (!current) {
-						*keepAlive = nullptr;
 						finishOne();
+						*keepAlive = nullptr; // Destroys the running closure.
 						return;
 					}
 					if (*stopSearch) {
-						*keepAlive = nullptr;
 						finishOne();
+						*keepAlive = nullptr; // Destroys the running closure.
 						return;
 					}
 					const auto peer = current->data().peer(peerId);
@@ -559,34 +559,35 @@ void SearchAndDelete(
 							tr::now,
 							lt_count1,
 							QString::number(kMaxCollectedMessages)));
-						*keepAlive = nullptr;
 						finishOne();
+						*keepAlive = nullptr; // Destroys the running closure.
 						return;
 					}
 					const auto rawCount = RawMessagesCount(result);
 					const auto minId = MinMessageId(result);
 					if (rawCount == kBatchLimit
 						&& minId > MsgId(1)
-						&& minId > offsetId) {
-						(*keepAlive)(minId - MsgId(1));
+						&& (!offsetId || minId < offsetId)) {
+						// The offset message itself is not included.
+						(*keepAlive)(minId);
 					} else {
-						*keepAlive = nullptr;
 						finishOne();
+						*keepAlive = nullptr; // Destroys the running closure.
 					}
 				})
 				.fail([=](const MTP::Error &error) {
 					DEBUG_LOG(("RemoveMedia: search failed: %1").arg(error.type()));
 					if (*stopSearch && state->limitReached) {
-						*keepAlive = nullptr;
 						finishOne();
+						*keepAlive = nullptr; // Destroys the running closure.
 						return;
 					}
 					*searchFailed = true;
 					*stopSearch = true;
 					*searchError = error.type();
 					state->searchError = error.type();
-					*keepAlive = nullptr;
 					finishOne();
+					*keepAlive = nullptr; // Destroys the running closure.
 				})
 				.send();
 		};
@@ -600,7 +601,7 @@ void FillRemoveMediaBox(
 			not_null<Ui::GenericBox*> box,
 			not_null<PeerData*> peer,
 			not_null<Window::SessionController*>,
-			Data::ForumTopic *topic) {
+			MsgId topicRootId) {
 	box->setTitle(tr::ayu_RemoveMediaTitle());
 
 	const auto state = std::make_shared<State>();
@@ -794,7 +795,7 @@ void FillRemoveMediaBox(
 					deleteMine,
 					deleteTheirs,
 					revokeChecked,
-					topic ? topic->rootId() : MsgId(),
+					topicRootId,
 					state);
 			} else {
 				state->phase = Phase::Done;

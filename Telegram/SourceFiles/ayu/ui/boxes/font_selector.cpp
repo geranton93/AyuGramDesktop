@@ -595,7 +595,7 @@ int Rows::countAvailableWidth() const {
 }
 
 void Rows::paintEvent(QPaintEvent *e) {
-	Painter p(this);
+	QPainter p(this);
 
 	const auto clip = e->rect();
 
@@ -657,7 +657,7 @@ void Content::setupContent(
 	const std::vector<Font> &fonts) {
 	using namespace rpl::mappers;
 
-	const auto current = AyuUiSettings::getMonoFont();
+	const auto current = AyuSettings::getInstance().monoFont();
 	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
 	const auto add = [&](const std::vector<Font> &list)
 	{
@@ -851,6 +851,8 @@ AyuUi::FontSelectorBox::FontSelectorBox(QWidget *, Window::SessionController *co
 }
 
 void AyuUi::FontSelectorBox::prepare() {
+	_selectedFont = AyuSettings::getInstance().monoFont();
+
 	addButton(tr::lng_box_ok(),
 			  [=]
 			  {

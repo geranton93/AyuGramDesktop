@@ -14,6 +14,7 @@
 #include "boxes/abstract_box.h"
 #include "data/data_chat.h"
 #include "data/data_channel.h"
+#include "data/data_session.h"
 #include "data/data_todo_list.h"
 #include "data/data_user.h"
 #include "history/history.h"
@@ -29,6 +30,7 @@
 #include "ui/vertical_list.h"
 #include "ui/widgets/buttons.h"
 #include "ui/wrap/vertical_layout.h"
+#include "window/window_session_controller.h"
 
 #include <memory>
 #include <QFileDialog>
@@ -45,6 +47,16 @@ void MessageShotBox::prepare() {
 }
 
 void MessageShotBox::setupContent() {
+	// The preview is rebuilt from these messages on every change.
+	_config.controller->session().data().itemRemoved(
+	) | rpl::filter([=](not_null<const HistoryItem*> item) {
+		return ranges::any_of(_config.messages, [&](const auto &message) {
+			return (message.get() == item.get());
+		});
+	}) | rpl::on_next([=] {
+		closeBox();
+	}, lifetime());
+
 	_selectedPalette = AyuFeatures::MessageShot::getPersistedPalette();
 	if (!_selectedPalette) {
 		_selectedPalette = std::make_shared<style::palette>();
