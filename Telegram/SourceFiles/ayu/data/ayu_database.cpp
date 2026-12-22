@@ -230,9 +230,9 @@ void migrateToV1(decltype(storage) &storage) {
 
 }
 
-void runMigrations(decltype(storage) &storage) {
-	constexpr int kLatestVersion = 1;
+constexpr auto kLatestVersion = 1;
 
+void runMigrations(decltype(storage) &storage) {
 	const std::map<int, Fn<void(decltype(storage) &)>> migrations = {
 		{1, AyuMigrations::migrateToV1},
 	};
@@ -315,14 +315,24 @@ void initialize() {
 		try {
 			moveCurrentDatabase();
 			storage.sync_schema(true);
-			if (!storage.get_pointer<SchemaVersion>(1)) {
-				storage.insert(SchemaVersion{1, 0});
-			}
+			// The schema is already the latest one. With an older version here
+			// the next launch would migrate it and drop the saved filters.
+			storage.replace(SchemaVersion{1, kLatestVersion});
 		} catch (const std::exception &recoveryError) {
 			LOG(("Database recovery failed: %1").arg(recoveryError.what()));
 		} catch (...) {
 		}
 	};
+	try {
+		const auto result = storage.pragma.quick_check();
+		if (result.size() != 1 || result.front() != "ok") {
+			LOG(("Archive database is corrupted"));
+			recover();
+		}
+	} catch (const std::exception &ex) {
+		LOG(("Archive database check failed: %1").arg(ex.what()));
+		recover();
+	}
 	try {
 		storage.sync_schema(true);
 
