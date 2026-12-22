@@ -38,6 +38,10 @@ void markAsOnline(not_null<Main::Session*> session) {
 	workerTimer().callOnce(3000);
 }
 
+void wake() {
+	workerTimer().callOnce(3000);
+}
+
 void lateInit() {
 	for (const auto &[index, account] : Core::App().domain().accounts()) {
 		if (const auto session = account->maybeSession()) {

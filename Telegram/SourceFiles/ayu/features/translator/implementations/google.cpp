@@ -88,10 +88,10 @@ QPointer<QNetworkReply> GoogleTranslator::startSingleTranslation(
 	const auto from = fromLang.trimmed().isEmpty() ? QStringLiteral("auto") : fromLang.trimmed();
 	const auto to = toLang.trimmed();
 
-	auto textToTranslate = text.text;
-	textToTranslate = textToTranslate.replace(qsl("\n"), qsl("<br>"));
-
-	const auto preparedText = textToTranslate;
+	// The text is sent and returned as HTML.
+	const auto preparedText = text.text.toHtmlEscaped().replace(
+		u"\n"_q,
+		u"<br>"_q);
 	QJsonArray requestRoot;
 	QJsonArray requestPayload;
 	QJsonArray requestText;

@@ -87,10 +87,13 @@ QPointer<QNetworkReply> YandexTranslator::startSingleTranslation(
 	req.setHeader(QNetworkRequest::ContentTypeHeader,
 				  QStringLiteral("application/x-www-form-urlencoded"));
 
-	QUrlQuery postData;
-	postData.addQueryItem(QStringLiteral("lang"), to);
-	postData.addQueryItem(QStringLiteral("text"), shouldWrapInHtml() ? Html::entitiesToHtml(text) : text.text);
-	const auto postDataEncoded = postData.toString(QUrl::FullyEncoded).toUtf8();
+	// QUrlQuery leaves '+' as is, and the server decodes it as a space.
+	const auto postDataEncoded = "lang="
+		+ QUrl::toPercentEncoding(to)
+		+ "&text="
+		+ QUrl::toPercentEncoding(shouldWrapInHtml()
+			? Html::entitiesToHtml(text)
+			: text.text);
 
 	QPointer<QNetworkReply> reply = _nam.post(req, postDataEncoded);
 

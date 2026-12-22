@@ -7,30 +7,27 @@
 #include "ayu/ayu_state.h"
 
 #include "ayu/ayu_settings.h"
+#include "main/main_session.h"
 
 namespace AyuState {
 
-std::unordered_map<PeerId, std::unordered_set<MsgId>> hiddenMessages;
+// Message ids of private chats are counted separately in every account.
+using HiddenKey = std::pair<uint64, PeerId>;
+base::flat_map<HiddenKey, base::flat_set<MsgId>> hiddenMessages;
 Main::Session *disableGhostModeOnStoryCloseSession = nullptr;
 
-void hide(PeerId peerId, MsgId messageId) {
-	hiddenMessages[peerId].insert(messageId);
+[[nodiscard]] HiddenKey KeyFor(not_null<HistoryItem*> item) {
+	const auto history = item->history();
+	return { history->session().uniqueId(), history->peer->id };
 }
 
 void hide(not_null<HistoryItem*> item) {
-	hide(item->history()->peer->id, item->id);
-}
-
-bool isHidden(PeerId peerId, MsgId messageId) {
-	const auto it = hiddenMessages.find(peerId);
-	if (it != hiddenMessages.end()) {
-		return it->second.contains(messageId);
-	}
-	return false;
+	hiddenMessages[KeyFor(item)].emplace(item->id);
 }
 
 bool isHidden(not_null<HistoryItem*> item) {
-	return isHidden(item->history()->peer->id, item->id);
+	const auto it = hiddenMessages.find(KeyFor(item));
+	return (it != hiddenMessages.end()) && it->second.contains(item->id);
 }
 
 void setDisableGhostModeOnStoryClose(Main::Session *session) {

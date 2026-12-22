@@ -70,11 +70,6 @@ void RCManager::start() {
 	DEBUG_LOG(("RCManager: starting"));
 	_manager = std::make_unique<QNetworkAccessManager>();
 
-	if (ReadFallbackMarker()) {
-		LOG(("RCManager: primary endpoint recently failed, starting on extera fallback endpoint"));
-		_useExteraFallback = true;
-	}
-
 	_timer = new QTimer(this);
 	connect(_timer, &QTimer::timeout, this, &RCManager::makeRequest);
 
@@ -85,13 +80,15 @@ void RCManager::start() {
 			clearSentRequest();
 		} else {
 			makeRequest();
-	_timer->start(60 * 60 * 1000); // 1 hour
+			_timer->start(60 * 60 * 1000); // 1 hour
 		}
 	}, _lifetime);
 }
 
 void RCManager::makeRequest() {
 	_retryAttempted = false;
+	// Try the primary endpoint again as soon as the marker expires.
+	_useExteraFallback = ReadFallbackMarker();
 	sendRequest();
 }
 
@@ -151,7 +148,6 @@ bool RCManager::tryRetryWithExteraFallback() {
 	LOG(("RCManager: switching to extera fallback endpoint"));
 	_useExteraFallback = true;
 	_retryAttempted = true;
-	WriteFallbackMarker();
 	sendRequest();
 	return true;
 }
@@ -258,6 +254,10 @@ bool RCManager::applyResponse(const QByteArray &response) {
 		// A successful primary-endpoint response means it has recovered;
 		// stop skipping it on future cold starts.
 		ClearFallbackMarker();
+	} else if (_retryAttempted) {
+		// The fallback works while the primary does not. When both fail it is
+		// most likely the network, so the primary is not to blame.
+		WriteFallbackMarker();
 	}
 
 	LOG(("RCManager: Loaded %1 developers, %2 official channels"

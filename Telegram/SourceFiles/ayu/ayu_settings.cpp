@@ -37,6 +37,24 @@ using json = nlohmann::json;
 
 namespace {
 
+// One value of an unexpected type must not reset all the options after it.
+template <typename Type>
+[[nodiscard]] Type ValueOr(
+		const json &j,
+		const char *key,
+		const Type &fallback) {
+	const auto i = j.find(key);
+	if (i == j.end()) {
+		return fallback;
+	}
+	try {
+		return i->template get<Type>();
+	} catch (...) {
+		LOG(("AyuGramSettings: ignoring a bad value of '%1'").arg(key));
+		return fallback;
+	}
+}
+
 std::string getSettingsPath() {
 	return (cWorkingDir() + u"tdata/ayu_settings.json"_q).toStdString();
 }
@@ -217,6 +235,9 @@ void GhostModeAccountSettings::setSendUploadProgress(bool val) {
 void GhostModeAccountSettings::setSendOfflinePacketAfterOnline(bool val) {
 	if (_sendOfflinePacketAfterOnline.current() == val) return;
 	_sendOfflinePacketAfterOnline = val;
+	if (val) {
+		AyuWorker::wake();
+	}
 	AyuSettings::save();
 }
 
@@ -331,7 +352,7 @@ void to_json(nlohmann::json &j, const GhostModeAccountSettings &s) {
 }
 
 void from_json(const nlohmann::json &j, GhostModeAccountSettings &s) {
-	s._sendReadMessages = j.value("sendReadMessages", true);
+	s._sendReadMessages = ValueOr(j, "sendReadMessages", true);
 	auto trustedChatExceptions = TrustedChatExceptions::Values();
 	if (const auto current = j.find("trustedChatExceptions");
 		current != j.end() && current->is_array()) {
@@ -372,12 +393,12 @@ void from_json(const nlohmann::json &j, GhostModeAccountSettings &s) {
 	}
 	s._trustedChatExceptions.replace(
 		ValidTrustedChatExceptions(std::move(trustedChatExceptions)));
-	s._sendReadStories = j.value("sendReadStories", true);
-	s._sendOnlinePackets = j.value("sendOnlinePackets", true);
-	s._sendUploadProgress = j.value("sendUploadProgress", true);
-	s._sendOfflinePacketAfterOnline = j.value("sendOfflinePacketAfterOnline", false);
-	s._markReadAfterAction = j.value("markReadAfterAction", true);
-	s._useScheduledMessages = j.value("useScheduledMessages", false);
+	s._sendReadStories = ValueOr(j, "sendReadStories", true);
+	s._sendOnlinePackets = ValueOr(j, "sendOnlinePackets", true);
+	s._sendUploadProgress = ValueOr(j, "sendUploadProgress", true);
+	s._sendOfflinePacketAfterOnline = ValueOr(j, "sendOfflinePacketAfterOnline", false);
+	s._markReadAfterAction = ValueOr(j, "markReadAfterAction", true);
+	s._useScheduledMessages = ValueOr(j, "useScheduledMessages", false);
 	const auto sendWithoutSound = j.find("sendWithoutSound");
 	s._sendWithoutSound = (sendWithoutSound == j.end())
 		? SendWithoutSoundOption::Never
@@ -386,12 +407,12 @@ void from_json(const nlohmann::json &j, GhostModeAccountSettings &s) {
 			? SendWithoutSoundOption::Always
 			: SendWithoutSoundOption::Never)
 		: sendWithoutSound->get<SendWithoutSoundOption>();
-	s._suggestGhostModeBeforeViewingStory = j.value("suggestGhostModeBeforeViewingStory", true);
-	s._sendReadMessagesLocked = j.value("sendReadMessagesLocked", false);
-	s._sendReadStoriesLocked = j.value("sendReadStoriesLocked", false);
-	s._sendOnlinePacketsLocked = j.value("sendOnlinePacketsLocked", false);
-	s._sendUploadProgressLocked = j.value("sendUploadProgressLocked", false);
-	s._sendOfflinePacketAfterOnlineLocked = j.value("sendOfflinePacketAfterOnlineLocked", false);
+	s._suggestGhostModeBeforeViewingStory = ValueOr(j, "suggestGhostModeBeforeViewingStory", true);
+	s._sendReadMessagesLocked = ValueOr(j, "sendReadMessagesLocked", false);
+	s._sendReadStoriesLocked = ValueOr(j, "sendReadStoriesLocked", false);
+	s._sendOnlinePacketsLocked = ValueOr(j, "sendOnlinePacketsLocked", false);
+	s._sendUploadProgressLocked = ValueOr(j, "sendUploadProgressLocked", false);
+	s._sendOfflinePacketAfterOnlineLocked = ValueOr(j, "sendOfflinePacketAfterOnlineLocked", false);
 }
 
 void MessageShotSettings::setShowBackground(bool val) {
@@ -508,19 +529,19 @@ void to_json(nlohmann::json &j, const MessageShotSettings &s) {
 }
 
 void from_json(const nlohmann::json &j, MessageShotSettings &s) {
-	s._showBackground = j.value("showBackground", true);
-	s._showDate = j.value("showDate", false);
-	s._showReactions = j.value("showReactions", false);
-	s._showHeaderDecorations = j.value("showHeaderDecorations", true);
-	s._showColorfulReplies = j.value("showColorfulReplies", true);
-	s._revealSpoilers = j.value("revealSpoilers", true);
-	s._embeddedThemeType = j.value("embeddedThemeType", j.value("themeType", -1));
-	s._embeddedThemeAccentColor = j.value("embeddedThemeAccentColor", j.value("themeAccentColor", uint32(0)));
-	s._cloudThemeId = j.value("cloudThemeId", uint64(0));
-	s._cloudThemeAccessHash = j.value("cloudThemeAccessHash", uint64(0));
-	s._cloudThemeDocumentId = j.value("cloudThemeDocumentId", uint64(0));
-	s._cloudThemeTitle = j.value("cloudThemeTitle", QString());
-	s._cloudThemeAccountId = j.value("cloudThemeAccountId", uint64(0));
+	s._showBackground = ValueOr(j, "showBackground", true);
+	s._showDate = ValueOr(j, "showDate", false);
+	s._showReactions = ValueOr(j, "showReactions", false);
+	s._showHeaderDecorations = ValueOr(j, "showHeaderDecorations", true);
+	s._showColorfulReplies = ValueOr(j, "showColorfulReplies", true);
+	s._revealSpoilers = ValueOr(j, "revealSpoilers", true);
+	s._embeddedThemeType = ValueOr(j, "embeddedThemeType", ValueOr(j, "themeType", -1));
+	s._embeddedThemeAccentColor = ValueOr(j, "embeddedThemeAccentColor", ValueOr(j, "themeAccentColor", uint32(0)));
+	s._cloudThemeId = ValueOr(j, "cloudThemeId", uint64(0));
+	s._cloudThemeAccessHash = ValueOr(j, "cloudThemeAccessHash", uint64(0));
+	s._cloudThemeDocumentId = ValueOr(j, "cloudThemeDocumentId", uint64(0));
+	s._cloudThemeTitle = ValueOr(j, "cloudThemeTitle", QString());
+	s._cloudThemeAccountId = ValueOr(j, "cloudThemeAccountId", uint64(0));
 }
 
 AyuSettings::AyuSettings()
@@ -563,14 +584,14 @@ void AyuSettings::load() {
 		if (!p.contains("ghostModeSettings")) {
 			p["ghostModeSettings"] = nlohmann::json::object({
 				{"0", {
-					{"sendReadMessages", p.value("sendReadMessages", true)},
-					{"sendReadStories", p.value("sendReadStories", true)},
-					{"sendOnlinePackets", p.value("sendOnlinePackets", true)},
-					{"sendUploadProgress", p.value("sendUploadProgress", true)},
-					{"sendOfflinePacketAfterOnline", p.value("sendOfflinePacketAfterOnline", false)},
-					{"markReadAfterAction", p.value("markReadAfterAction", true)},
-					{"useScheduledMessages", p.value("useScheduledMessages", false)},
-					{"sendWithoutSound", p.value("sendWithoutSound", false)}
+					{"sendReadMessages", ValueOr(p, "sendReadMessages", true)},
+					{"sendReadStories", ValueOr(p, "sendReadStories", true)},
+					{"sendOnlinePackets", ValueOr(p, "sendOnlinePackets", true)},
+					{"sendUploadProgress", ValueOr(p, "sendUploadProgress", true)},
+					{"sendOfflinePacketAfterOnline", ValueOr(p, "sendOfflinePacketAfterOnline", false)},
+					{"markReadAfterAction", ValueOr(p, "markReadAfterAction", true)},
+					{"useScheduledMessages", ValueOr(p, "useScheduledMessages", false)},
+					{"sendWithoutSound", ValueOr(p, "sendWithoutSound", false)}
 				}}
 			});
 			p["useGlobalGhostMode"] = true;
@@ -585,6 +606,10 @@ void AyuSettings::load() {
 		}
 	} catch (...) {
 		LOG(("AyuGramSettings: failed to read settings file (not json-like)"));
+		// The next save overwrites the file, keep what the user had.
+		const auto backup = path + u".broken"_q;
+		QFile::remove(backup);
+		QFile::copy(path, backup);
 	}
 
 	if (cGhost()) {
@@ -626,7 +651,16 @@ void AyuSettings::reset() {
 	auto &settings = getInstance();
 	auto hiddenFolderIdsChanged = std::move(
 		settings._hiddenFolderIdsChanged);
+	// The tray and the menus are subscribed to these objects, so reset them in
+	// place instead of creating new ones.
+	auto ghostAccounts = base::take(settings._ghostAccounts);
 	settings = AyuSettings();
+	for (const auto &[userId, account] : ghostAccounts) {
+		from_json(json::object(), *account);
+	}
+	settings._ghostAccounts = std::move(ghostAccounts);
+	settings._useGlobalGhostMode.force_assign(
+		settings._useGlobalGhostMode.current());
 	settings._hiddenFolderIdsChanged = std::move(hiddenFolderIdsChanged);
 	settings._hiddenFolderIdsChanged.fire({});
 	save();
@@ -1548,11 +1582,11 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 		}
 	}
 
-	s._useGlobalGhostMode = j.value("useGlobalGhostMode", defaults._useGlobalGhostMode.current());
-	s._saveDeletedMessages = j.value("saveDeletedMessages", defaults._saveDeletedMessages.current());
-	s._saveMessagesHistory = j.value("saveMessagesHistory", defaults._saveMessagesHistory.current());
-	s._saveForBots = j.value("saveForBots", defaults._saveForBots.current());
-	s._shadowBanIds = j.value("shadowBanIds", defaults._shadowBanIds);
+	s._useGlobalGhostMode = ValueOr(j, "useGlobalGhostMode", defaults._useGlobalGhostMode.current());
+	s._saveDeletedMessages = ValueOr(j, "saveDeletedMessages", defaults._saveDeletedMessages.current());
+	s._saveMessagesHistory = ValueOr(j, "saveMessagesHistory", defaults._saveMessagesHistory.current());
+	s._saveForBots = ValueOr(j, "saveForBots", defaults._saveForBots.current());
+	s._shadowBanIds = ValueOr(j, "shadowBanIds", defaults._shadowBanIds);
 	s._hiddenFolderIds.clear();
 	if (const auto i = j.find("hiddenFolderIds")
 		; i != j.end() && i->is_object()) {
@@ -1596,99 +1630,99 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 			}
 		}
 	}
-	s._filtersEnabled = j.value("filtersEnabled", defaults._filtersEnabled.current());
-	s._filtersEnabledInChats = j.value("filtersEnabledInChats", defaults._filtersEnabledInChats.current());
-	s._hideFromBlocked = j.value("hideFromBlocked", defaults._hideFromBlocked.current());
-	s._semiTransparentDeletedMessages = j.value("semiTransparentDeletedMessages", defaults._semiTransparentDeletedMessages.current());
-	s._disableAds = j.value("disableAds", defaults._disableAds.current());
-	s._disableStories = j.value("disableStories", defaults._disableStories.current());
-	s._disableCustomBackgrounds = j.value("disableCustomBackgrounds", defaults._disableCustomBackgrounds.current());
-	s._hidePremiumStatuses = j.value("hidePremiumStatuses", defaults._hidePremiumStatuses.current());
-	s._showOnlyAddedEmojisAndStickers = j.value("showOnlyAddedEmojisAndStickers", defaults._showOnlyAddedEmojisAndStickers.current());
-	s._collapseSimilarChannels = j.value("collapseSimilarChannels", defaults._collapseSimilarChannels.current());
-	s._hideSimilarChannels = j.value("hideSimilarChannels", defaults._hideSimilarChannels.current());
-	s._messageBubbleRadius = j.value("messageBubbleRadius", defaults._messageBubbleRadius.current());
-	s._disableOpenLinkWarning = j.value("disableOpenLinkWarning", defaults._disableOpenLinkWarning.current());
-	s._wideMultiplier = j.value("wideMultiplier", defaults._wideMultiplier.current());
-	s._spoofWebviewAsAndroid = j.value("spoofWebviewAsAndroid", defaults._spoofWebviewAsAndroid.current());
-	s._increaseWebviewHeight = j.value("increaseWebviewHeight", defaults._increaseWebviewHeight.current());
-	s._increaseWebviewWidth = j.value("increaseWebviewWidth", defaults._increaseWebviewWidth.current());
-	s._materialSwitches = j.value("materialSwitches", defaults._materialSwitches.current());
-	s._removeMessageTail = j.value("removeMessageTail", defaults._removeMessageTail.current());
-	s._showForwardsCount = j.value("showForwardsCount", defaults._showForwardsCount.current());
-	s._disableNotificationsDelay = j.value("disableNotificationsDelay", defaults._disableNotificationsDelay.current());
-	s._localPremium = j.value("localPremium", defaults._localPremium.current());
-	s._showChannelReactions = j.value("showChannelReactions", defaults._showChannelReactions.current());
-	s._showGroupReactions = j.value("showGroupReactions", defaults._showGroupReactions.current());
-	s._showPrivateChatReactions = j.value("showPrivateChatReactions", defaults._showPrivateChatReactions.current());
-	s._appIcon = j.value("appIcon", defaults._appIcon.current());
-	s._simpleQuotesAndReplies = j.value("simpleQuotesAndReplies", defaults._simpleQuotesAndReplies.current());
-	s._hideFastShare = j.value("hideFastShare", defaults._hideFastShare.current());
-	s._replaceBottomInfoWithIcons = j.value("replaceBottomInfoWithIcons", defaults._replaceBottomInfoWithIcons.current());
-	s._deletedMark = j.value("deletedMark", defaults._deletedMark.current());
-	s._editedMark = j.value("editedMark", defaults._editedMark.current());
-	s._unlimitedRecentStickers = j.value("unlimitedRecentStickers", defaults._unlimitedRecentStickers.current());
-	s._showReactionsPanelInContextMenu = j.value("showReactionsPanelInContextMenu", defaults._showReactionsPanelInContextMenu.current());
-	s._showViewsPanelInContextMenu = j.value("showViewsPanelInContextMenu", defaults._showViewsPanelInContextMenu.current());
-	s._showHideMessageInContextMenu = j.value("showHideMessageInContextMenu", defaults._showHideMessageInContextMenu.current());
-	s._showUserMessagesInContextMenu = j.value("showUserMessagesInContextMenu", defaults._showUserMessagesInContextMenu.current());
-	s._showMessageDetailsInContextMenu = j.value("showMessageDetailsInContextMenu", defaults._showMessageDetailsInContextMenu.current());
-	s._showRepeatMessageInContextMenu = j.value("showRepeatMessageInContextMenu", defaults._showRepeatMessageInContextMenu.current());
-	s._showAddFilterInContextMenu = j.value("showAddFilterInContextMenu", defaults._showAddFilterInContextMenu.current());
-	s._showAttachButtonInMessageField = j.value("showAttachButtonInMessageField", defaults._showAttachButtonInMessageField.current());
-	s._showCommandsButtonInMessageField = j.value("showCommandsButtonInMessageField", defaults._showCommandsButtonInMessageField.current());
-	s._showEmojiButtonInMessageField = j.value("showEmojiButtonInMessageField", defaults._showEmojiButtonInMessageField.current());
-	s._showMicrophoneButtonInMessageField = j.value("showMicrophoneButtonInMessageField", defaults._showMicrophoneButtonInMessageField.current());
-	s._showAutoDeleteButtonInMessageField = j.value("showAutoDeleteButtonInMessageField", defaults._showAutoDeleteButtonInMessageField.current());
-	s._showGiftButtonInMessageField = j.value("showGiftButtonInMessageField", defaults._showGiftButtonInMessageField.current());
-	s._showAiEditorButtonInMessageField = j.value("showAiEditorButtonInMessageField", defaults._showAiEditorButtonInMessageField.current());
-	s._showAttachPopup = j.value("showAttachPopup", defaults._showAttachPopup.current());
-	s._showEmojiPopup = j.value("showEmojiPopup", defaults._showEmojiPopup.current());
-	s._showMyProfileInDrawer = j.value("showMyProfileInDrawer", defaults._showMyProfileInDrawer.current());
-	s._showBotsInDrawer = j.value("showBotsInDrawer", defaults._showBotsInDrawer.current());
-	s._showNewGroupInDrawer = j.value("showNewGroupInDrawer", defaults._showNewGroupInDrawer.current());
-	s._showNewChannelInDrawer = j.value("showNewChannelInDrawer", defaults._showNewChannelInDrawer.current());
-	s._showContactsInDrawer = j.value("showContactsInDrawer", defaults._showContactsInDrawer.current());
-	s._showCallsInDrawer = j.value("showCallsInDrawer", defaults._showCallsInDrawer.current());
-	s._showSavedMessagesInDrawer = j.value("showSavedMessagesInDrawer", defaults._showSavedMessagesInDrawer.current());
-	s._showLReadToggleInDrawer = j.value("showLReadToggleInDrawer", defaults._showLReadToggleInDrawer.current());
-	s._showSReadToggleInDrawer = j.value("showSReadToggleInDrawer", defaults._showSReadToggleInDrawer.current());
-	s._showMoneyInDrawer = j.value("showMoneyInDrawer", defaults._showMoneyInDrawer.current());
-	s._showNewsInDrawer = j.value("showNewsInDrawer", defaults._showNewsInDrawer.current());
-	s._showNightModeToggleInDrawer = j.value("showNightModeToggleInDrawer", defaults._showNightModeToggleInDrawer.current());
-	s._showGhostToggleInDrawer = j.value("showGhostToggleInDrawer", defaults._showGhostToggleInDrawer.current());
-	s._showStreamerToggleInDrawer = j.value("showStreamerToggleInDrawer", defaults._showStreamerToggleInDrawer.current());
-	s._showGhostToggleInTray = j.value("showGhostToggleInTray", defaults._showGhostToggleInTray.current());
-	s._showStreamerToggleInTray = j.value("showStreamerToggleInTray", defaults._showStreamerToggleInTray.current());
-	s._monoFont = j.value("monoFont", defaults._monoFont.current());
-	s._hideNotificationCounters = j.value("hideNotificationCounters", defaults._hideNotificationCounters.current());
-	s._hideNotificationBadge = j.value("hideNotificationBadge", defaults._hideNotificationBadge.current());
-	s._hideAllChatsFolder = j.value("hideAllChatsFolder", defaults._hideAllChatsFolder.current());
-	s._channelBottomButton = j.value("channelBottomButton", defaults._channelBottomButton.current());
-	s._quickAdminShortcuts = j.value("quickAdminShortcuts", defaults._quickAdminShortcuts.current());
-	s._disableGreetingSticker = j.value("disableGreetingSticker", defaults._disableGreetingSticker.current());
-	s._autoRunWidgets = j.value("autoRunWidgets", defaults._autoRunWidgets.current());
-	s._showPeerId = j.value("showPeerId", defaults._showPeerId.current());
-	s._showMessageSeconds = j.value("showMessageSeconds", defaults._showMessageSeconds.current());
-	s._showMessageShot = j.value("showMessageShot", defaults._showMessageShot.current());
-	s._filterZalgo = j.value("filterZalgo", defaults._filterZalgo.current());
-	s._stickerConfirmation = j.value("stickerConfirmation", defaults._stickerConfirmation.current());
-	s._gifConfirmation = j.value("gifConfirmation", defaults._gifConfirmation.current());
-	s._voiceConfirmation = j.value("voiceConfirmation", defaults._voiceConfirmation.current());
-	s._roundConfirmation = j.value("roundConfirmation", defaults._roundConfirmation.current());
-	s._translationProvider = j.value("translationProvider", defaults._translationProvider.current());
-	s._adaptiveCoverColor = j.value("adaptiveCoverColor", defaults._adaptiveCoverColor.current());
-	s._improveLinkPreviews = j.value("improveLinkPreviews", defaults._improveLinkPreviews.current());
-	s._crashReporting = j.value("crashReporting", defaults._crashReporting.current());
-	s._reduceNetworkActivity = j.value("reduceNetworkActivity", defaults._reduceNetworkActivity.current());
-	s._avatarCorners = j.value("avatarCorners", defaults._avatarCorners.current());
-	s._singleCornerRadius = j.value("singleCornerRadius", defaults._singleCornerRadius.current());
-	s._disableGlobalSearch = j.value("disableGlobalSearch", defaults._disableGlobalSearch.current());
+	s._filtersEnabled = ValueOr(j, "filtersEnabled", defaults._filtersEnabled.current());
+	s._filtersEnabledInChats = ValueOr(j, "filtersEnabledInChats", defaults._filtersEnabledInChats.current());
+	s._hideFromBlocked = ValueOr(j, "hideFromBlocked", defaults._hideFromBlocked.current());
+	s._semiTransparentDeletedMessages = ValueOr(j, "semiTransparentDeletedMessages", defaults._semiTransparentDeletedMessages.current());
+	s._disableAds = ValueOr(j, "disableAds", defaults._disableAds.current());
+	s._disableStories = ValueOr(j, "disableStories", defaults._disableStories.current());
+	s._disableCustomBackgrounds = ValueOr(j, "disableCustomBackgrounds", defaults._disableCustomBackgrounds.current());
+	s._hidePremiumStatuses = ValueOr(j, "hidePremiumStatuses", defaults._hidePremiumStatuses.current());
+	s._showOnlyAddedEmojisAndStickers = ValueOr(j, "showOnlyAddedEmojisAndStickers", defaults._showOnlyAddedEmojisAndStickers.current());
+	s._collapseSimilarChannels = ValueOr(j, "collapseSimilarChannels", defaults._collapseSimilarChannels.current());
+	s._hideSimilarChannels = ValueOr(j, "hideSimilarChannels", defaults._hideSimilarChannels.current());
+	s._messageBubbleRadius = ValueOr(j, "messageBubbleRadius", defaults._messageBubbleRadius.current());
+	s._disableOpenLinkWarning = ValueOr(j, "disableOpenLinkWarning", defaults._disableOpenLinkWarning.current());
+	s._wideMultiplier = ValueOr(j, "wideMultiplier", defaults._wideMultiplier.current());
+	s._spoofWebviewAsAndroid = ValueOr(j, "spoofWebviewAsAndroid", defaults._spoofWebviewAsAndroid.current());
+	s._increaseWebviewHeight = ValueOr(j, "increaseWebviewHeight", defaults._increaseWebviewHeight.current());
+	s._increaseWebviewWidth = ValueOr(j, "increaseWebviewWidth", defaults._increaseWebviewWidth.current());
+	s._materialSwitches = ValueOr(j, "materialSwitches", defaults._materialSwitches.current());
+	s._removeMessageTail = ValueOr(j, "removeMessageTail", defaults._removeMessageTail.current());
+	s._showForwardsCount = ValueOr(j, "showForwardsCount", defaults._showForwardsCount.current());
+	s._disableNotificationsDelay = ValueOr(j, "disableNotificationsDelay", defaults._disableNotificationsDelay.current());
+	s._localPremium = ValueOr(j, "localPremium", defaults._localPremium.current());
+	s._showChannelReactions = ValueOr(j, "showChannelReactions", defaults._showChannelReactions.current());
+	s._showGroupReactions = ValueOr(j, "showGroupReactions", defaults._showGroupReactions.current());
+	s._showPrivateChatReactions = ValueOr(j, "showPrivateChatReactions", defaults._showPrivateChatReactions.current());
+	s._appIcon = ValueOr(j, "appIcon", defaults._appIcon.current());
+	s._simpleQuotesAndReplies = ValueOr(j, "simpleQuotesAndReplies", defaults._simpleQuotesAndReplies.current());
+	s._hideFastShare = ValueOr(j, "hideFastShare", defaults._hideFastShare.current());
+	s._replaceBottomInfoWithIcons = ValueOr(j, "replaceBottomInfoWithIcons", defaults._replaceBottomInfoWithIcons.current());
+	s._deletedMark = ValueOr(j, "deletedMark", defaults._deletedMark.current());
+	s._editedMark = ValueOr(j, "editedMark", defaults._editedMark.current());
+	s._unlimitedRecentStickers = ValueOr(j, "unlimitedRecentStickers", defaults._unlimitedRecentStickers.current());
+	s._showReactionsPanelInContextMenu = ValueOr(j, "showReactionsPanelInContextMenu", defaults._showReactionsPanelInContextMenu.current());
+	s._showViewsPanelInContextMenu = ValueOr(j, "showViewsPanelInContextMenu", defaults._showViewsPanelInContextMenu.current());
+	s._showHideMessageInContextMenu = ValueOr(j, "showHideMessageInContextMenu", defaults._showHideMessageInContextMenu.current());
+	s._showUserMessagesInContextMenu = ValueOr(j, "showUserMessagesInContextMenu", defaults._showUserMessagesInContextMenu.current());
+	s._showMessageDetailsInContextMenu = ValueOr(j, "showMessageDetailsInContextMenu", defaults._showMessageDetailsInContextMenu.current());
+	s._showRepeatMessageInContextMenu = ValueOr(j, "showRepeatMessageInContextMenu", defaults._showRepeatMessageInContextMenu.current());
+	s._showAddFilterInContextMenu = ValueOr(j, "showAddFilterInContextMenu", defaults._showAddFilterInContextMenu.current());
+	s._showAttachButtonInMessageField = ValueOr(j, "showAttachButtonInMessageField", defaults._showAttachButtonInMessageField.current());
+	s._showCommandsButtonInMessageField = ValueOr(j, "showCommandsButtonInMessageField", defaults._showCommandsButtonInMessageField.current());
+	s._showEmojiButtonInMessageField = ValueOr(j, "showEmojiButtonInMessageField", defaults._showEmojiButtonInMessageField.current());
+	s._showMicrophoneButtonInMessageField = ValueOr(j, "showMicrophoneButtonInMessageField", defaults._showMicrophoneButtonInMessageField.current());
+	s._showAutoDeleteButtonInMessageField = ValueOr(j, "showAutoDeleteButtonInMessageField", defaults._showAutoDeleteButtonInMessageField.current());
+	s._showGiftButtonInMessageField = ValueOr(j, "showGiftButtonInMessageField", defaults._showGiftButtonInMessageField.current());
+	s._showAiEditorButtonInMessageField = ValueOr(j, "showAiEditorButtonInMessageField", defaults._showAiEditorButtonInMessageField.current());
+	s._showAttachPopup = ValueOr(j, "showAttachPopup", defaults._showAttachPopup.current());
+	s._showEmojiPopup = ValueOr(j, "showEmojiPopup", defaults._showEmojiPopup.current());
+	s._showMyProfileInDrawer = ValueOr(j, "showMyProfileInDrawer", defaults._showMyProfileInDrawer.current());
+	s._showBotsInDrawer = ValueOr(j, "showBotsInDrawer", defaults._showBotsInDrawer.current());
+	s._showNewGroupInDrawer = ValueOr(j, "showNewGroupInDrawer", defaults._showNewGroupInDrawer.current());
+	s._showNewChannelInDrawer = ValueOr(j, "showNewChannelInDrawer", defaults._showNewChannelInDrawer.current());
+	s._showContactsInDrawer = ValueOr(j, "showContactsInDrawer", defaults._showContactsInDrawer.current());
+	s._showCallsInDrawer = ValueOr(j, "showCallsInDrawer", defaults._showCallsInDrawer.current());
+	s._showSavedMessagesInDrawer = ValueOr(j, "showSavedMessagesInDrawer", defaults._showSavedMessagesInDrawer.current());
+	s._showLReadToggleInDrawer = ValueOr(j, "showLReadToggleInDrawer", defaults._showLReadToggleInDrawer.current());
+	s._showSReadToggleInDrawer = ValueOr(j, "showSReadToggleInDrawer", defaults._showSReadToggleInDrawer.current());
+	s._showMoneyInDrawer = ValueOr(j, "showMoneyInDrawer", defaults._showMoneyInDrawer.current());
+	s._showNewsInDrawer = ValueOr(j, "showNewsInDrawer", defaults._showNewsInDrawer.current());
+	s._showNightModeToggleInDrawer = ValueOr(j, "showNightModeToggleInDrawer", defaults._showNightModeToggleInDrawer.current());
+	s._showGhostToggleInDrawer = ValueOr(j, "showGhostToggleInDrawer", defaults._showGhostToggleInDrawer.current());
+	s._showStreamerToggleInDrawer = ValueOr(j, "showStreamerToggleInDrawer", defaults._showStreamerToggleInDrawer.current());
+	s._showGhostToggleInTray = ValueOr(j, "showGhostToggleInTray", defaults._showGhostToggleInTray.current());
+	s._showStreamerToggleInTray = ValueOr(j, "showStreamerToggleInTray", defaults._showStreamerToggleInTray.current());
+	s._monoFont = ValueOr(j, "monoFont", defaults._monoFont.current());
+	s._hideNotificationCounters = ValueOr(j, "hideNotificationCounters", defaults._hideNotificationCounters.current());
+	s._hideNotificationBadge = ValueOr(j, "hideNotificationBadge", defaults._hideNotificationBadge.current());
+	s._hideAllChatsFolder = ValueOr(j, "hideAllChatsFolder", defaults._hideAllChatsFolder.current());
+	s._channelBottomButton = ValueOr(j, "channelBottomButton", defaults._channelBottomButton.current());
+	s._quickAdminShortcuts = ValueOr(j, "quickAdminShortcuts", defaults._quickAdminShortcuts.current());
+	s._disableGreetingSticker = ValueOr(j, "disableGreetingSticker", defaults._disableGreetingSticker.current());
+	s._autoRunWidgets = ValueOr(j, "autoRunWidgets", defaults._autoRunWidgets.current());
+	s._showPeerId = ValueOr(j, "showPeerId", defaults._showPeerId.current());
+	s._showMessageSeconds = ValueOr(j, "showMessageSeconds", defaults._showMessageSeconds.current());
+	s._showMessageShot = ValueOr(j, "showMessageShot", defaults._showMessageShot.current());
+	s._filterZalgo = ValueOr(j, "filterZalgo", defaults._filterZalgo.current());
+	s._stickerConfirmation = ValueOr(j, "stickerConfirmation", defaults._stickerConfirmation.current());
+	s._gifConfirmation = ValueOr(j, "gifConfirmation", defaults._gifConfirmation.current());
+	s._voiceConfirmation = ValueOr(j, "voiceConfirmation", defaults._voiceConfirmation.current());
+	s._roundConfirmation = ValueOr(j, "roundConfirmation", defaults._roundConfirmation.current());
+	s._translationProvider = ValueOr(j, "translationProvider", defaults._translationProvider.current());
+	s._adaptiveCoverColor = ValueOr(j, "adaptiveCoverColor", defaults._adaptiveCoverColor.current());
+	s._improveLinkPreviews = ValueOr(j, "improveLinkPreviews", defaults._improveLinkPreviews.current());
+	s._crashReporting = ValueOr(j, "crashReporting", defaults._crashReporting.current());
+	s._reduceNetworkActivity = ValueOr(j, "reduceNetworkActivity", defaults._reduceNetworkActivity.current());
+	s._avatarCorners = ValueOr(j, "avatarCorners", defaults._avatarCorners.current());
+	s._singleCornerRadius = ValueOr(j, "singleCornerRadius", defaults._singleCornerRadius.current());
+	s._disableGlobalSearch = ValueOr(j, "disableGlobalSearch", defaults._disableGlobalSearch.current());
 	s._revealAllSpoilers = (j.contains("revealAllSpoilers")
 		&& j["revealAllSpoilers"].is_boolean())
 		? j["revealAllSpoilers"].get<bool>()
 		: defaults._revealAllSpoilers.current();
-	s._streamerMode = j.value("streamerMode", defaults._streamerMode.current());
+	s._streamerMode = ValueOr(j, "streamerMode", defaults._streamerMode.current());
 	s._sttEnabled = (j.contains("sttEnabled")
 		&& j["sttEnabled"].is_boolean())
 		? j["sttEnabled"].get<bool>()

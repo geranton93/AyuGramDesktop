@@ -228,12 +228,15 @@ PeerData *LoadedPeerFromDialogId(not_null<Data::Session*> data, ID dialogId) {
 }
 
 void ResolveFilterBackupPeers(const std::vector<QString> &peerHints) {
-	auto session = currentSession();
+	const auto weak = base::make_weak(currentSession());
 	auto hintsCopy = peerHints;
 
 	crl::async([=]
 	{
 		for (const auto &entry : hintsCopy) {
+			if (!weak) {
+				return;
+			}
 			const auto hint = ParsePeerResolveHint(entry);
 			if (!hint || hint->value.isEmpty()) {
 				continue;
@@ -249,8 +252,9 @@ void ResolveFilterBackupPeers(const std::vector<QString> &peerHints) {
 				latch->countDown();
 			};
 
-			crl::on_main([=]
+			crl::on_main(weak, [=]
 			{
+				const auto session = weak.get();
 				if (hint->type == PeerResolveHintType::Username) {
 					session->api().request(MTPcontacts_ResolveUsername(
 						MTP_flags(0),
@@ -758,11 +762,10 @@ ApplyChanges FilterUtils::prepareChanges(const QJsonObject &root) {
 				regex.caseInsensitive = filter.value("caseInsensitive").toBool();
 
 				const auto dialogIdValue = filter.value("dialogId");
-				if (!dialogIdValue.isNull()) {
-					regex.dialogId = filter.value("dialogId").toVariant().toLongLong();
-				} else {
-					regex.dialogId = std::nullopt;
-				}
+				const auto dialogId = dialogIdValue.toVariant().toLongLong();
+				regex.dialogId = dialogId
+					? std::make_optional(dialogId)
+					: std::nullopt;
 				regex.enabled = filter.value("enabled").toBool();
 
 				regex.id = ParseFilterId(filter.value("id").toString());

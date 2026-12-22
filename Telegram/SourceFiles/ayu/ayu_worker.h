@@ -11,6 +11,7 @@
 namespace AyuWorker {
 
 void markAsOnline(not_null<Main::Session*> session);
+void wake();
 void initialize();
 
 }

@@ -282,9 +282,7 @@ void runMigrations(decltype(storage) &storage) {
 					LOG(("Failed to roll back migration for version: %1.").arg(v));
 				}
 				LOG(("Failed to apply migration for version: %1.").arg(v));
-				AyuDatabase::moveCurrentDatabase();
-
-				return;
+				throw; // initialize() recreates the database.
 			}
 		}
 	}
