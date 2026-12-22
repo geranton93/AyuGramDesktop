@@ -779,9 +779,18 @@ ChatWidget::ChatWidget(
 		if (!action.replaceMediaOf) {
 			const auto lastKeyboardUsed = lastForceReplyReplied(
 				action.replyTo.messageId);
-			const auto replyMatches = action.replyTo.messageId
-				&& (action.replyTo.messageId
-					== _composeControls->draftReplyingToMessage().messageId);
+			// AyuGram: a reply to a deleted message is sent as a quote in the
+			// text, so its id is already cleared in the action.
+			const auto shownId
+				= _composeControls->draftReplyingToMessage().messageId;
+			const auto shownItem = session().data().message(shownId);
+			const auto replaced = shownItem
+				&& shownItem->isDeleted()
+				&& (action.replyTo.messageId.msg
+					== action.replyTo.topicRootId);
+			const auto replyMatches = replaced
+				|| (action.replyTo.messageId
+					&& (action.replyTo.messageId == shownId));
 			auto cancelledReply = false;
 			auto cancelledSuggest = false;
 			if (!action.options.skipComposerCleanup

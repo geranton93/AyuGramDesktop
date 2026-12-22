@@ -1365,7 +1365,15 @@ HistoryWidget::HistoryWidget(
 		const auto cancelSent = [&] {
 			const auto draft = _history->localDraft({}, {});
 			const auto shown = (_replyTo || !draft) ? _replyTo : draft->reply;
-			const auto matches = (shown.messageId == action.replyTo.messageId);
+			// AyuGram: a reply to a deleted message is sent as a quote in the
+			// text, so its id is already cleared in the action.
+			const auto shownItem = session().data().message(shown.messageId);
+			const auto replaced = shownItem
+				&& shownItem->isDeleted()
+				&& (action.replyTo.messageId.msg
+					== action.replyTo.topicRootId);
+			const auto matches = replaced
+				|| (shown.messageId == action.replyTo.messageId);
 			const auto cancelledReply = (matches || lastKeyboardUsed)
 				&& cancelReply(lastKeyboardUsed);
 			const auto cancelledSuggest

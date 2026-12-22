@@ -158,11 +158,11 @@ void WriteOrClear(
 // AyuGram: explicit ratings go, the rest reports reads as receipts do.
 [[nodiscard]] bool IsExplicit(FeedAction action) {
 	return (action == FeedAction::LikePost)
-		|| (action == FeedAction::HidePost)
-		|| (action == FeedAction::HideChannel);
+		|| (action == FeedAction::HidePost);
 }
 
 [[nodiscard]] bool IsExplicit(const MTPInputFeedEvent &event) {
+	// Older versions could leave "hide_channel" events in the outbox.
 	return IsRating(event)
 		|| (qs(event.data().vaction()) == u"hide_channel"_q);
 }

@@ -91,15 +91,17 @@ void AboutBox(not_null<Ui::GenericBox*> box, Window::SessionController* controll
 	addText(Text());
 
 	box->addButton(tr::lng_close(), [=] { box->closeBox(); });
-	box->addLeftButton(
-		rpl::single(QString("@AyuGramReleases")),
-		[box, controller]
-		{
+	if (controller) {
+		const auto weak = base::make_weak(controller);
+		box->addLeftButton(rpl::single(u"@AyuGramReleases"_q), [=] {
 			box->closeBox();
-			controller->showPeerByLink(Window::PeerByLinkInfo{
-				.usernameOrId = QString("ayugramreleases"),
-			});
+			if (const auto strong = weak.get()) {
+				strong->showPeerByLink(Window::PeerByLinkInfo{
+					.usernameOrId = u"ayugramreleases"_q,
+				});
+			}
 		});
+	}
 
 	box->setWidth(st::aboutWidth);
 }

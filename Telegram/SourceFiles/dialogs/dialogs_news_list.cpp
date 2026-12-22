@@ -1290,7 +1290,6 @@ void NewsList::resetData() {
 	_readMetrics = nullptr;
 	_readMetricsQueued = false;
 	_timeTimer.cancel();
-	_pendingLive.clear();
 	_filteredOut.clear();
 	releaseDislikes();
 	_hidden.clear();

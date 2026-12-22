@@ -110,6 +110,15 @@ Widget::Widget(
 		crl::on_main(this, [=] { createLanguageLink(); });
 	}, lifetime());
 
+	// AyuGram: the removed start page used to do this. Not right here, on a
+	// logout this widget is created while the session is still destroyed.
+	crl::on_main(this, [=] {
+		if (!Core::App().domain().maybeLastOrSomeAuthedAccount()) {
+			_account->destroyStaleAuthorizationKeys();
+			getNearestDC();
+		}
+	});
+
 	switch (point) {
 	case EnterPoint::Phone:
 		appendStep(new PhoneWidget(this, _account, getData()));

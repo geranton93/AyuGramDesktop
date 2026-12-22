@@ -89,9 +89,9 @@ private:
 	[[nodiscard]] Tgw::RuntimeDescriptor runtimeDescriptor();
 	[[nodiscard]] bool runAllowed() const;
 	[[nodiscard]] QRect runButtonRect() const;
-	void drawRunButton(Painter &p, const PaintContext &context) const;
+	void drawRunButton(QPainter &p, const PaintContext &context) const;
 	void drawRuntime(
-		Painter &p,
+		QPainter &p,
 		const PaintContext &context,
 		QRect card) const;
 	void runWidget();

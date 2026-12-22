@@ -368,6 +368,8 @@ int PeerBadge::drawGetWidth(QPainter &p, Descriptor &&descriptor) {
 			rectForName.setWidth(rectForName.width() + exteraWidth);
 		}
 		descriptor.nameWidth += result;
+	} else if (_emojiStatus) {
+		_emojiStatus->painted = false;
 	}
 
 	if (paintExteraCustom) {
@@ -383,8 +385,6 @@ int PeerBadge::drawGetWidth(QPainter &p, Descriptor &&descriptor) {
 			rectForName.setWidth(rectForName.width() + verifyWidth);
 		}
 		descriptor.nameWidth += result;
-	} else if (_emojiStatus) {
-		_emojiStatus->painted = false;
 	}
 
 	if (paintExtera) {

@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "core/application.h"
 #include "core/core_settings.h"
+#include "main/main_session.h"
+#include "main/main_domain.h"
 #include "core/version.h"
 #include "lang/lang_keys.h"
 #include "platform/platform_notifications_manager.h"
@@ -117,17 +119,19 @@ void Tray::rebuildMenu() {
 	const auto &settings = AyuSettings::getInstance();
 
 	if (settings.showGhostToggleInTray()) {
-		auto ghostActiveChanges = AyuSettings::getInstance().useGlobalGhostModeValue()
-			| rpl::map([](bool) {
-				return AyuSettings::ghost().ghostModeActiveValue();
-			})
-			| rpl::flatten_latest();
+		// Every account may have its own ghost mode.
+		auto ghostActiveChanges = rpl::combine(
+			AyuSettings::getInstance().useGlobalGhostModeValue(),
+			Core::App().domain().activeSessionValue()
+		) | rpl::map([](bool, Main::Session*) {
+			return AyuSettings::ghost().ghostModeActiveValue();
+		}) | rpl::flatten_latest();
 
 		auto turnGhostModeText = rpl::combine(
 			_textUpdates.events_starting_with({}),
 			std::move(ghostActiveChanges)
-		) | rpl::map([=](auto, bool active) {
-			return active
+		) | rpl::map([=](auto, bool) {
+			return AyuSettings::ghost().isGhostModeActive()
 				? tr::ayu_DisableGhostModeTray(tr::now)
 				: tr::ayu_EnableGhostModeTray(tr::now);
 		});

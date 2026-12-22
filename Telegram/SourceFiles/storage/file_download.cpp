@@ -225,6 +225,18 @@ bool FileLoader::setDestinationFile(std::unique_ptr<QFile> file) {
 		}
 		return false;
 	}
+	if (!_data.isEmpty()) {
+		// Keep the parts already loaded to memory, the rest of the file is
+		// written after them.
+		if (!file->seek(0)
+			|| file->write(_data) != _data.size()
+			|| !file->flush()) {
+			file->close();
+			file->remove();
+			return false;
+		}
+		_data = QByteArray();
+	}
 	_externalFile = std::move(file);
 	_fileIsOpen = true;
 	return true;

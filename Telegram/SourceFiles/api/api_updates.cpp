@@ -1148,7 +1148,9 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 	if (isOnline) {
 		const auto idle = crl::now() - lastNonIdleTime;
 		if (idle >= config.offlineIdleTimeout) {
-			isOnline = false;
+			// AyuGram: _lastWasOnline has to follow the idle state too,
+			// otherwise coming back from idle does not send online again.
+			isOnline = isOnlineOrig = false;
 			if (!isIdle()) {
 				_isIdle = true;
 				_idleFinishTimer.callOnce(900);
@@ -1168,6 +1170,9 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 
 		_lastWasOnline = isOnlineOrig;
 		_lastSetOnline = ms;
+		if (isOnline) {
+			AyuWorker::markAsOnline(_session);
+		}
 		if (!Core::Quitting()) {
 			_onlineRequest = api().request(MTPaccount_UpdateStatus(
 				MTP_bool(!isOnline)

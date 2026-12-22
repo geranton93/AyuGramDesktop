@@ -625,8 +625,10 @@ void Histories::dialogEntryApplied(not_null<History*> history) {
 			callback();
 		}
 	}
-	if (state && state->sentReadTill && state->sentReadDone) {
-		history->setInboxReadTill(base::take(state->sentReadTill));
+	// The callbacks may read the history and erase an empty state.
+	const auto now = lookup(history);
+	if (now && now->sentReadTill && now->sentReadDone) {
+		history->setInboxReadTill(base::take(now->sentReadTill));
 		checkEmptyState(history);
 	}
 }

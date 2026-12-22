@@ -1315,7 +1315,7 @@ void Viewport::RendererGL::validateDatas(QOpenGLFunctions &f) {
 			paintToImage.fill(Qt::transparent);
 		}
 		{
-			auto p = Painter(&paintToImage);
+			auto p = QPainter(&paintToImage);
 			p.setPen(st::groupCallVideoTextFg);
 			if (!image.isNull()) {
 				p.setCompositionMode(QPainter::CompositionMode_Source);

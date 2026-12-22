@@ -1001,7 +1001,10 @@ void SendFilesBox::prepare() {
 			&& !_stashed
 			&& !_textTaken
 			&& _cancelled2Callback
-			&& !text.empty()) {
+			&& !text.empty()
+			&& text != _prefilledCaptionText) {
+			// The unchanged text is already restored together with a draft
+			// that could have been received while the box was shown.
 			_cancelled2Callback(std::move(text));
 		}
 	}, lifetime());
@@ -3281,6 +3284,9 @@ SendFilesBox::~SendFilesBox() = default;
 
 bool SendFilesBox::isFileBlock(int i) const {
 	using Type = Ui::PreparedFile::Type;
+	if (i < 0 || i >= int(_list.files.size())) {
+		return false; // The index comes from the drag data.
+	}
 	const auto &f = _list.files[i];
 	return (f.type == Type::File)
 		|| (f.type == Type::Music)

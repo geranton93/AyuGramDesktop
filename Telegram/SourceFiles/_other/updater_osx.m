@@ -280,7 +280,7 @@ int main(int argc, const char * argv[]) {
 				configuration:configuration
 				completionHandler:^(NSRunningApplication *runningApplication, NSError *openError) {
 					launched = (runningApplication != nil);
-					error = openError;
+					error = [openError retain];
 					dispatch_semaphore_signal(launchedSemaphore);
 				}];
 			dispatch_semaphore_wait(launchedSemaphore, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
@@ -292,13 +292,14 @@ int main(int argc, const char * argv[]) {
 				configuration:@{NSWorkspaceLaunchConfigurationArguments: args}
 				error:&launchError];
 			launched = (result != nil);
-			error = launchError;
+			error = [launchError retain];
 		}
 		if (launched) {
 			closeLog();
 			return 0;
 		}
 		writeLog([[NSString stringWithFormat:@"Could not run application, error %ld: ", (long)[error code]] stringByAppendingString: error ? [error localizedDescription] : @"(nil)"]);
+		[error release];
 		usleep(200000);
 	}
 	closeLog();

@@ -115,7 +115,7 @@ rpl::producer<bool> SetupSavedMusic(
 												  settings.adaptiveCoverColor()
 													  ? tr::ayu_DisableColorfulCover(tr::now)
 													  : tr::ayu_EnableColorfulCover(tr::now),
-												  [=]
+												  crl::guard(musicButton, [=]
 												  {
 													  AyuSettings::getInstance().setAdaptiveCoverColor(!AyuSettings::getInstance().adaptiveCoverColor());
 
@@ -129,7 +129,7 @@ rpl::producer<bool> SetupSavedMusic(
 													  }
 													  musicButton->entity()->updateData(
 														  DocumentMusicButtonData(documentRefreshed, item));
-												  },
+												  }),
 												  &st::menuIconPalette);
 
 											  contextMenu->popup(QCursor::pos());

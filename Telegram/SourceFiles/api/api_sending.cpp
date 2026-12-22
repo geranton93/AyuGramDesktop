@@ -775,7 +775,16 @@ void ForwardSavedMusic(
 		.document = item->media()->document(),
 		.origin = item->fullId(),
 	};
-	const auto api = &action.history->session().api();
+	const auto session = &action.history->session();
+	const auto api = &session->api();
+	// AyuGram: the same as in the other ways to send existing media.
+	const auto replyTo = session->data().message(action.replyTo.messageId);
+	if (replyTo && replyTo->isDeleted()) {
+		action.replyTo.messageId = FullMsgId(
+			action.replyTo.messageId.peer,
+			action.replyTo.topicRootId);
+	}
+	applyGhostScheduling(action, QString());
 	action.clearDraft = false;
 	action.generateLocal = true;
 	api->sendAction(action);

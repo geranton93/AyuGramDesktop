@@ -228,7 +228,7 @@ void Badge::setContent(Content content) {
 			icon->height());
 		_view->paintRequest(
 		) | rpl::on_next([=, check = _view.data()]{
-			Painter p(check);
+			QPainter p(check);
 			if (_overrideSt) {
 				icon->paint(p, skip, 0, check->width(), _overrideSt->premiumFg->c);
 			} else {

@@ -151,6 +151,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "data/data_ai_compose_tones.h"
 #include "ayu/ayu_settings.h"
+#include "ayu/features/forward/ayu_forward.h"
 #include "history/history_item_components.h"
 
 namespace HistoryView {
@@ -4788,7 +4789,7 @@ void SetupRestrictionView(
 	) | rpl::distinct_until_changed(
 	) | rpl::on_next([=](Controls::WriteRestriction value) {
 		using Type = Controls::WriteRestriction::Type;
-		if (AyuForward::isForwarding(peer->id)) {
+		if (AyuForward::isForwarding(peer->session(), peer->id)) {
 			state->icon = nullptr;
 			state->unlock = nullptr;
 			state->label = nullptr;
