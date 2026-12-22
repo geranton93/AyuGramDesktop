@@ -330,8 +330,8 @@ void initialize() {
 			recover();
 		}
 	} catch (const std::exception &ex) {
+		// It may be a temporary error, a really broken file fails below.
 		LOG(("Archive database check failed: %1").arg(ex.what()));
-		recover();
 	}
 	try {
 		storage.sync_schema(true);
