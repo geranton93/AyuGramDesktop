@@ -217,10 +217,24 @@ void RunDelete(
 			}
 			const auto currentPeer = current->data().peer(peerId);
 			current->api().applyAffectedMessages(currentPeer, result);
-			if (currentPeer->isChannel()) {
-				current->data().processMessagesDeleted(currentPeer->id, ids);
-			} else {
-				current->data().processNonChannelMessagesDeleted(ids);
+			// Remove the messages for real, processMessagesDeleted() would
+			// keep them marked as deleted.
+			const auto history = current->data().history(currentPeer);
+			auto remove = std::vector<not_null<HistoryItem*>>();
+			for (const auto &id : ids) {
+				history->rememberDeletedMessage(id.v);
+				if (const auto item = current->data().message(
+						currentPeer,
+						id.v)) {
+					remove.push_back(item);
+				}
+			}
+			if (!remove.empty()) {
+				current->data().notifyItemsAboutToBeDestroyed(remove);
+				for (const auto &item : remove) {
+					item->destroy();
+				}
+				history->requestChatListMessage();
 			}
 			state->deleted = state->deleted.current() + result.data().vpts_count().v;
 			advance(index + ids.size());
