@@ -324,16 +324,6 @@ void initialize() {
 		}
 	};
 	try {
-		const auto result = storage.pragma.quick_check();
-		if (result.size() != 1 || result.front() != "ok") {
-			LOG(("Archive database is corrupted"));
-			recover();
-		}
-	} catch (const std::exception &ex) {
-		// It may be a temporary error, a really broken file fails below.
-		LOG(("Archive database check failed: %1").arg(ex.what()));
-	}
-	try {
 		storage.sync_schema(true);
 
 		runMigrations(storage);
