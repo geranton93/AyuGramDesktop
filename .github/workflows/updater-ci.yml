@@ -84,13 +84,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if rg -n 'update\.ayugram\.one|t\.me/AyuGramReleases' \
+          status=0
+          grep -nE 'update\.ayugram\.one|t\.me/AyuGramReleases' \
             Telegram/SourceFiles/core/update_checker.cpp \
             Telegram/SourceFiles/storage/localstorage.cpp \
-            Telegram/SourceFiles/core/application.cpp; then
-            echo 'An old updater endpoint is still present in the updater path.' >&2
-            exit 1
-          fi
+            Telegram/SourceFiles/core/application.cpp || status=$?
+          case "$status" in
+            1) ;; # Nothing found.
+            0)
+              echo 'An old updater endpoint is still present in the updater path.' >&2
+              exit 1
+              ;;
+            *)
+              echo 'Could not check the updater endpoints.' >&2
+              exit "$status"
+              ;;
+          esac
 
   remote-config-contract:
     name: Remote configuration contract
