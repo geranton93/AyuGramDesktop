@@ -1278,6 +1278,9 @@ struct ConfirmedLocalFile {
 		(isEditing
 			? file->to.replaceMediaOf
 			: session->data().nextLocalMessageId()));
+	if (const auto &ids = file->to.fileIds) {
+		ids->push_back(newId.msg);
+	}
 	const auto welcomeTemplate = file->to.options.welcomeTemplate;
 	if (const auto album = welcomeTemplate ? nullptr : file->album.lock()) {
 		const auto it = ranges::find(

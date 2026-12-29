@@ -162,16 +162,19 @@ struct FileLoadTo {
 		PeerId peer,
 		Api::SendOptions options,
 		FullReplyTo replyTo,
-		MsgId replaceMediaOf)
+		MsgId replaceMediaOf,
+		std::shared_ptr<std::vector<MsgId>> fileIds = nullptr)
 	: peer(peer)
 	, options(options)
 	, replyTo(replyTo)
-	, replaceMediaOf(replaceMediaOf) {
+	, replaceMediaOf(replaceMediaOf)
+	, fileIds(std::move(fileIds)) {
 	}
 	PeerId peer;
 	Api::SendOptions options;
 	FullReplyTo replyTo;
 	MsgId replaceMediaOf;
+	std::shared_ptr<std::vector<MsgId>> fileIds;
 };
 
 using UploadFileParts = std::vector<QByteArray>;

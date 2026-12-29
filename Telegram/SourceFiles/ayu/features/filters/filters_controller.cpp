@@ -208,11 +208,6 @@ void toggleFilteredMessagesShown(not_null<PeerData*> peer) {
 }
 
 void invalidate(not_null<HistoryItem*> item) {
-	const auto &settings = AyuSettings::getInstance();
-	if (!settings.filtersEnabled()) {
-		return;
-	}
-
 	FiltersCacheController::invalidate(item);
 }
 

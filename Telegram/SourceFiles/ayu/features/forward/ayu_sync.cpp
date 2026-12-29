@@ -43,7 +43,6 @@
 #include <utility>
 
 namespace AyuSync {
-
 bool forwardMessagesSync(
 		const base::weak_ptr<Main::Session> &session,
 		const MessageIdsList &itemIds,
@@ -97,7 +96,7 @@ bool sendMessageSync(
 		const Fn<bool()> &cancelled) {
 	const auto action = message.action;
 	const auto weakSession = session;
-	const auto nothingSent = std::make_shared<bool>(false);
+	const auto sentIds = std::make_shared<SentIds>();
 	crl::on_main([=, message = std::move(message)]() mutable
 	{
 		const auto current = weakSession.get();
@@ -109,22 +108,21 @@ bool sendMessageSync(
 			// because sendMessage updates UI too
 
 			// The local message takes an id, unless the send was refused.
-			const auto before = current->data().nextLocalMessageId();
+			sentIds->from = current->data().nextLocalMessageId() + 1;
 			current->api().sendMessage(std::move(message));
-			const auto after = current->data().nextLocalMessageId();
-			*nothingSent = (after == before + 1);
+			sentIds->till = current->data().nextLocalMessageId();
 		}
 	});
 
 
-	return waitForMsgSync(session, std::move(targetHistory), cancelled, nothingSent);
+	return waitForMsgSync(session, std::move(targetHistory), cancelled, sentIds);
 }
 
 bool waitForMsgSync(
 		const base::weak_ptr<Main::Session> &session,
 		base::weak_ptr<History> targetHistory,
 		const Fn<bool()> &cancelled,
-		std::shared_ptr<const bool> nothingSent) {
+		std::shared_ptr<const SentIds> sentIds) {
 	auto latch = std::make_shared<TimedCountDownLatch>(1);
 	auto lifetime = std::make_shared<rpl::lifetime>();
 	const auto sent = std::make_shared<std::atomic_bool>(false);
@@ -133,14 +131,15 @@ bool waitForMsgSync(
 	crl::on_main([=] {
 		const auto current = weakSession.get();
 		const auto history = targetHistory.get();
-		if (!current || !history || (nothingSent && *nothingSent)) {
+		if (!current || !history || sentIds->nothingSent()) {
 			latch->countDown();
 			return;
 		}
 		const auto peerId = history->peer->id;
 		current->data().itemIdChanged(
 		) | rpl::filter([=](const Data::Session::IdChange &update) {
-			return (peerId == update.newId.peer);
+			return (peerId == update.newId.peer)
+				&& sentIds->contains(update.oldId);
 		}) | rpl::on_next([=] {
 			sent->store(true);
 			latch->countDown();
@@ -150,6 +149,7 @@ bool waitForMsgSync(
 		current->data().itemDataChanges(
 		) | rpl::filter([=](not_null<HistoryItem*> item) {
 			return (item->history()->peer->id == peerId)
+				&& sentIds->contains(item->id)
 				&& item->hasFailed();
 		}) | rpl::on_next([=] {
 			latch->countDown();
@@ -160,7 +160,7 @@ bool waitForMsgSync(
 			current->uploader().photoFailed(),
 			current->uploader().documentFailed()
 		) | rpl::filter([=](const FullMsgId &id) {
-			return (id.peer == peerId);
+			return (id.peer == peerId) && sentIds->contains(id.msg);
 		}) | rpl::on_next([=] {
 			latch->countDown();
 		}, *lifetime);
@@ -185,6 +185,7 @@ bool sendDocumentSync(const base::weak_ptr<Main::Session> &session,
 	auto groupId = std::make_shared<SendingAlbum>();
 	groupId->groupId = base::RandomValue<uint64>();
 	const auto weakSession = session;
+	const auto sentIds = std::make_shared<SentIds>();
 
 	crl::on_main([=, lst = std::move(group.list)]() mutable
 	{
@@ -196,6 +197,8 @@ bool sendDocumentSync(const base::weak_ptr<Main::Session> &session,
 		auto safeAction = action;
 		safeAction.history = history;
 		auto size = lst.files.size();
+		sentIds->files = std::make_shared<std::vector<MsgId>>();
+		safeAction.fileIds = sentIds->files;
 		current->api().sendFiles(
 			std::move(lst),
 			type,
@@ -203,7 +206,7 @@ bool sendDocumentSync(const base::weak_ptr<Main::Session> &session,
 			std::move(safeAction));
 	});
 
-	return waitForMsgSync(session, std::move(targetHistory), cancelled);
+	return waitForMsgSync(session, std::move(targetHistory), cancelled, sentIds);
 }
 
 bool sendStickerSync(const base::weak_ptr<Main::Session> &session,
@@ -213,20 +216,23 @@ bool sendStickerSync(const base::weak_ptr<Main::Session> &session,
 						 const Fn<bool()> &cancelled) {
 	const auto action = message.action;
 	const auto weakSession = session;
+	const auto sentIds = std::make_shared<SentIds>();
 	crl::on_main([=, message = std::move(message)]() mutable
 	{
 		const auto current = weakSession.get();
 		const auto history = targetHistory.get();
 		if (current && history && &history->session() == current && documentId) {
 			message.action.history = history;
+			sentIds->from = current->data().nextLocalMessageId() + 1;
 			Api::SendExistingDocument(
 				std::move(message),
 				current->data().document(documentId),
 				std::nullopt);
+			sentIds->till = current->data().nextLocalMessageId();
 		}
 	});
 
-	return waitForMsgSync(session, std::move(targetHistory), cancelled);
+	return waitForMsgSync(session, std::move(targetHistory), cancelled, sentIds);
 }
 
 bool sendVoiceSync(const base::weak_ptr<Main::Session> &session,
@@ -246,6 +252,7 @@ bool sendVoiceSync(const base::weak_ptr<Main::Session> &session,
 	}
 	const auto peerId = target->peerId;
 	const auto voiceData = data;
+	const auto sentIds = std::make_shared<SentIds>();
 
 	crl::on_main([=]
 	{
@@ -253,11 +260,13 @@ bool sendVoiceSync(const base::weak_ptr<Main::Session> &session,
 		if (!current) {
 			return;
 		}
+		sentIds->files = std::make_shared<std::vector<MsgId>>();
 		const auto to = FileLoadTo(
 			peerId,
 			action.options,
 			action.replyTo,
-			action.replaceMediaOf);
+			action.replaceMediaOf,
+			sentIds->files);
 		current->api().fileLoader()->addTask(
 			std::make_unique<FileLoadTask>(FileLoadTask::VoiceArgs{
 				.session = current,
@@ -269,7 +278,7 @@ bool sendVoiceSync(const base::weak_ptr<Main::Session> &session,
 				.caption = message.textWithTags
 			}));
 	});
-	return waitForMsgSync(session, std::move(targetHistory), cancelled);
+	return waitForMsgSync(session, std::move(targetHistory), cancelled, sentIds);
 }
 
 namespace {

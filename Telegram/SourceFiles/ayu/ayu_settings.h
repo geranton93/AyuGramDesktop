@@ -498,6 +498,7 @@ public:
 	void setCrashReporting(bool val);
 	void setReduceNetworkActivity(bool val);
 	void setAvatarCorners(int val);
+	void previewAvatarCorners(int val); // Applied, but not saved.
 	void setSingleCornerRadius(bool val);
 	void setDisableGlobalSearch(bool val);
 	void setRevealAllSpoilers(bool val);

@@ -73,6 +73,9 @@ struct SendAction {
 	bool keepReply = false;
 	MsgId replaceMediaOf = 0;
 
+	// AyuGram: filled with the local ids that the sent files take.
+	std::shared_ptr<std::vector<MsgId>> fileIds;
+
 	[[nodiscard]] MTPInputReplyTo mtpReplyTo() const;
 
 	friend inline bool operator==(

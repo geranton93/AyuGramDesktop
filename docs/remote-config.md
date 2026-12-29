@@ -14,7 +14,7 @@ an artifact, or a client log.
 
 ## Wire format
 
-Each endpoint returns one JSON envelope:
+The endpoint returns one JSON envelope:
 
 ```json
 {
@@ -83,16 +83,14 @@ python3 Telegram/build/sign_rc_config.py \
   --key /secure/path/rc-config-private.pem
 ```
 
-Publish the resulting `desktop2` bytes from both configured endpoints. The
-fallback endpoint must not return the legacy unsigned object. Test the output
-locally before publishing:
+Publish the resulting `desktop2` bytes as `updates/rc/desktop2` on the `dev`
+branch, next to the update feeds. Test the output locally before publishing:
 
 ```bash
 python3 -m unittest Telegram/build/tests/test_sign_rc_config.py -v
 ```
 
-The current client still contains the historical primary and fallback URLs so
-the service can be migrated without a client-side endpoint change. That is a
-temporary operational dependency, not a trust decision: unsigned data from
-either URL is rejected. A future endpoint move should update both URLs in the
-client and this document in the same change.
+The client reads only this address, built from `kFeedPrefix` in
+`Telegram/SourceFiles/core/update_config.h`. Until the file is published the
+request fails and the built-in defaults stay active. An endpoint move should
+update the client and this document in the same change.

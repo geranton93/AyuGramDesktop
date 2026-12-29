@@ -212,7 +212,8 @@ void ShowChannelsLimitBox(not_null<PeerData*> peer) {
 		peer->id,
 		options,
 		action.replyTo,
-		action.replaceMediaOf);
+		action.replaceMediaOf,
+		action.fileIds);
 }
 
 [[nodiscard]] std::unique_ptr<FileLoadTask> PrepareVideoCoverTask(

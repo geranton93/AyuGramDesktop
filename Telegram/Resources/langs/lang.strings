@@ -10080,6 +10080,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_ClearDeletedMessagesTitle" = "Clear deleted messages";
 "ayu_ClearDeletedMessagesText" = "Are you sure you want to clear all deleted messages in this chat?";
 "ayu_ClearDeletedMessagesActionText" = "Clear";
+"ayu_ArchiveDamaged" = "The archive of deleted and edited messages is damaged. Restart the app to repair it.";
 "ayu_DeleteOwnMessages" = "Delete all my messages";
 "ayu_DeleteOwnMessagesConfirmation" = "Delete every message you've sent in this chat? This cannot be undone.";
 "ayu_DeleteOwnMessagesSearching#one" = "Searching... {count} found";

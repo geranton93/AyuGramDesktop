@@ -46,6 +46,8 @@ public:
         Builder(Builder &&) noexcept = default;
         Builder &operator=(Builder &&) noexcept = default;
 
+        // Called for each text as soon as it is translated, before done().
+        Builder &progress(std::function<void(int, const TextWithEntities &)> cb);
         Builder &done(std::function<void(const Result &)> cb);
         Builder &fail(std::function<void(const MTP::Error &)> cb);
         Builder &fail(std::function<void()> cb);
@@ -70,6 +72,7 @@ public:
         MTPstring _toLang;
         TranslationProvider _provider;
 
+        std::function<void(int, const TextWithEntities &)> _progress;
         std::function<void(const Result &)> _done;
         std::function<void(const MTP::Error &)> _fail;
 
@@ -119,11 +122,12 @@ private:
     QString generateCacheKey(const QString &text, const QString &fromLang, const QString &toLang) const;
     QString generateMessageCacheKey(PeerId peerId, MsgId msgId, const QString &fromLang, const QString &toLang) const;
     void insertToCache(const QString &key, const CacheEntry &entry);
-    std::optional<CacheEntry> getFromCache(const QString &key);
+    std::optional<CacheEntry> getFromCache(const QString &key, const TextWithEntities &original);
     void removeLeastRecentlyUsed();
 
     struct Pending
     {
+        std::function<void(int, const TextWithEntities &)> progress;
         std::function<void(const Result &)> done;
         std::function<void(const MTP::Error &)> fail;
     };

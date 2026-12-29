@@ -68,11 +68,21 @@ public:
 			return;
 		}
 		using Flag = MTPmessages_TranslateText::Flag;
+		const auto count = int(requests.size());
+		const auto sent = std::make_shared<std::vector<bool>>(count);
+		const auto progress = [=](int index, const TextWithEntities &text) {
+			if (index < count && !text.empty()) {
+				(*sent)[index] = true;
+				doneOne(index, Ui::TranslateProviderResult{ .text = text });
+			}
+		};
 		const auto failAll = [=] {
-			for (auto i = 0; i != requests.size(); ++i) {
-				doneOne(i, Ui::TranslateProviderResult{
-					.error = Ui::TranslateProviderError::Unknown,
-				});
+			for (auto i = 0; i != count; ++i) {
+				if (!(*sent)[i]) {
+					doneOne(i, Ui::TranslateProviderResult{
+						.error = Ui::TranslateProviderError::Unknown,
+					});
+				}
 			}
 			doneAll();
 		};
@@ -81,13 +91,21 @@ public:
 			failAll();
 			return;
 		}
-		const auto doneFromResult = [=, session = _session](
-				const MTPmessages_TranslatedText &result) {
+		const auto doneFromResult = [
+			=,
+			weak = base::make_weak(this),
+			session = _session
+		](const MTPmessages_TranslatedText &result) {
 			const auto &list = result.data().vresult().v;
-			for (auto i = 0; i != requests.size(); ++i) {
+			for (auto i = 0; i != count; ++i) {
+				if (!weak) {
+					return;
+				} else if ((*sent)[i]) {
+					continue;
+				}
 				doneOne(
 					i,
-					(i < list.size())
+					(i < list.size() && !list[i].data().vtext().v.isEmpty())
 						? Ui::TranslateProviderResult{
 							.text = Api::ParseTextWithEntities(
 								session,
@@ -126,7 +144,7 @@ public:
 				MTPVector<MTPTextWithEntities>(),
 				MTP_string(to.twoLetterCode()),
 				_provider
-			).done(doneFromResult).fail(failAll).send();
+			).progress(progress).done(doneFromResult).fail(failAll).send();
 			return;
 		}
 		auto allWithText = true;
@@ -155,7 +173,7 @@ public:
 				MTP_vector<MTPTextWithEntities>(text),
 				MTP_string(to.twoLetterCode()),
 				_provider
-			).done(doneFromResult).fail(failAll).send();
+			).progress(progress).done(doneFromResult).fail(failAll).send();
 			return;
 		}
 		if (requests.size() == 1) {

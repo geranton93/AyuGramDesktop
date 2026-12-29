@@ -1359,10 +1359,14 @@ void AyuSettings::setReduceNetworkActivity(bool val) {
 }
 
 void AyuSettings::setAvatarCorners(int val) {
+	previewAvatarCorners(val);
+	save();
+}
+
+void AyuSettings::previewAvatarCorners(int val) {
 	if (_avatarCorners.current() == val) return;
 	_avatarCorners = val;
 	AyuUiSettings::setAvatarCorners(val);
-	save();
 }
 
 void AyuSettings::setSingleCornerRadius(bool val) {

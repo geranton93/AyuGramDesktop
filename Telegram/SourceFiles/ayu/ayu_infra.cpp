@@ -13,11 +13,14 @@
 #include "ayu/data/ayu_database.h"
 #include "ayu/features/stt/stt_transcribe_provider.h"
 #include "ayu/ui/ayu_logo.h"
+#include "base/call_delayed.h"
 #include "core/application.h"
 #include "core/core_screenshot_protection.h"
 #include "features/translator/ayu_translator.h"
 #include "lang/lang_instance.h"
+#include "lang_auto.h"
 #include "ui/chat/chat_style_radius.h"
+#include "ui/toast/toast.h"
 #include "utils/rc_manager.h"
 
 #ifdef Q_OS_WIN
@@ -25,6 +28,11 @@
 #endif
 
 namespace AyuInfra {
+namespace {
+
+constexpr auto kArchiveCheckDelay = 10 * crl::time(1000);
+
+} // namespace
 
 void initLang() {
 	AyuLanguage::init();
@@ -42,6 +50,13 @@ void initUiSettings() {
 
 void initDatabase() {
 	AyuDatabase::initialize();
+
+	// Reading the whole file should not compete with the launch.
+	base::call_delayed(kArchiveCheckDelay, &Core::App(), [] {
+		AyuDatabase::checkForDamage([] {
+			Ui::Toast::Show(tr::ayu_ArchiveDamaged(tr::now));
+		});
+	});
 }
 
 void initWorker() {

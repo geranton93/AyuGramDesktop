@@ -116,7 +116,7 @@ configuration channel. The client accepts only the envelope documented in
 field limits, and only then updates in-memory state. An HTTPS response alone is
 not sufficient.
 
-Both remote-config endpoints must serve the same signed envelope before a build
+The remote-config endpoint must serve the signed envelope before a build
 with this contract is published. Until that server migration is complete, an
 old unsigned response is deliberately rejected and the client continues with
 its built-in defaults. The private remote-config signing key is an operational

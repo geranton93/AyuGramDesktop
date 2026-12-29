@@ -3207,28 +3207,22 @@ void Session::updateEditedMessage(const MTPMessage &data) {
 	}
 
 	// AyuGram saveMessagesHistory
-	const auto &settings = AyuSettings::getInstance();
-	HistoryMessageEdition edit;
-
-	if (data.type() != mtpc_message) {
-		goto proceed;
-	}
-	edit = HistoryMessageEdition(_session, data.c_message());
-	if (settings.saveMessagesHistory() && !existing->isLocal() && !existing->author()->isSelf() && !edit.isEditHide) {
+	if (data.type() == mtpc_message
+		&& AyuSettings::getInstance().saveMessagesHistory()
+		&& !existing->isLocal()
+		&& !existing->author()->isSelf()) {
+		const auto edit = HistoryMessageEdition(_session, data.c_message());
 		const auto &msg = existing->originalText();
 		const auto unchanged = edit.richPage
 			? (Iv::FlattenRichPageSummary(edit.richPage) == msg)
 			: (edit.textWithEntities == msg);
-		if (unchanged || msg.empty()) {
-			goto proceed;
+		if (!edit.isEditHide && !unchanged && !msg.empty()) {
+			AyuMessages::addEditedMessage(existing);
 		}
-
-		AyuMessages::addEditedMessage(existing);
 	}
 
+	// The edition may take the item out of its album.
 	FiltersController::invalidate(existing);
-
-proceed:
 
 	if (existing->isLocalUpdateMedia() && data.type() == mtpc_message) {
 		updateExistingMessage(data.c_message());
@@ -3239,6 +3233,9 @@ proceed:
 	}, [&](const auto &data) {
 		existing->applyEdition(HistoryMessageEdition(_session, data));
 	});
+
+	// The buttons and the media are matched as well, not only the text.
+	FiltersController::invalidate(existing);
 }
 
 void Session::processMessages(

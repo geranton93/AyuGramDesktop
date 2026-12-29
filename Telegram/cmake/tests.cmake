@@ -217,3 +217,17 @@ if (APPLE)
             "$<TARGET_FILE_DIR:test_bot_menu_hold>/Contents/Resources/"
     )
 endif()
+
+add_executable(test_translate_tagged_html)
+init_target(test_translate_tagged_html "(tests)")
+target_include_directories(test_translate_tagged_html PRIVATE ${src_loc})
+nice_target_sources(test_translate_tagged_html ${src_loc}
+PRIVATE
+    ayu/features/translator/tagged_html.cpp
+    tests/translate_tagged_html_test.cpp
+)
+target_link_libraries(test_translate_tagged_html PRIVATE desktop-app::external_qt)
+set_target_properties(test_translate_tagged_html PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+add_dependencies(Telegram test_translate_tagged_html)
