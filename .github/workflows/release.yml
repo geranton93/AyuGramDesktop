@@ -698,10 +698,11 @@ jobs:
           $env:QT = '6.12.1'
           $release = Join-Path $env:GITHUB_WORKSPACE 'out\Release'
           if (-not $env:TDESKTOP_CARGO) { throw 'The prepared cargo was not recorded' }
+          # No LTO: its code generation runs out of memory on a hosted runner.
           cmake -S . -B out -G '${{ matrix.cmake_generator }}' -A '${{ matrix.cmake_arch }}' `
             -DDESKTOP_APP_SPECIAL_TARGET='${{ matrix.feed_platform }}' `
             -DDESKTOP_APP_DISABLE_AUTOUPDATE=OFF `
-            -DDESKTOP_APP_ENABLE_LTO=ON `
+            -DDESKTOP_APP_ENABLE_LTO=OFF `
             "-DTDESKTOP_CARGO=$env:TDESKTOP_CARGO" `
             "-DTDESKTOP_API_ID=$env:TDESKTOP_API_ID" `
             "-DTDESKTOP_API_HASH=$env:TDESKTOP_API_HASH"
