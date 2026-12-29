@@ -93,11 +93,21 @@ bool sendStickerSync(const base::weak_ptr<Main::Session> &session,
 						 DocumentId documentId,
 						 base::weak_ptr<History> targetHistory,
 						 const Fn<bool()> &cancelled);
+
+// Local ids that the messages of one send could take. Used on the main thread.
+struct SentIds {
+	MsgId from = 0;
+	MsgId till = 0; // Not included, an empty range means nothing was sent.
+
+	[[nodiscard]] bool contains(MsgId id) const {
+		return (id >= from) && (id < till);
+	}
+};
 bool waitForMsgSync(
 	const base::weak_ptr<Main::Session> &session,
 	base::weak_ptr<History> targetHistory,
 	const Fn<bool()> &cancelled,
-	std::shared_ptr<const bool> nothingSent = nullptr);
+	std::shared_ptr<const SentIds> sentIds);
 void loadPhotoSync(
 	const base::weak_ptr<Main::Session> &session,
 	const PhotoSnapshot &photo,
