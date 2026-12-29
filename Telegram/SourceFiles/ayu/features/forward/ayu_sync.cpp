@@ -43,18 +43,6 @@
 #include <utility>
 
 namespace AyuSync {
-namespace {
-
-// Files take their local ids only after they are prepared.
-[[nodiscard]] SentIds IdsTakenLater(not_null<Main::Session*> session) {
-	return {
-		.from = session->data().nextLocalMessageId() + 1,
-		.till = EndClientMsgId,
-	};
-}
-
-} // namespace
-
 bool forwardMessagesSync(
 		const base::weak_ptr<Main::Session> &session,
 		const MessageIdsList &itemIds,
@@ -143,7 +131,7 @@ bool waitForMsgSync(
 	crl::on_main([=] {
 		const auto current = weakSession.get();
 		const auto history = targetHistory.get();
-		if (!current || !history || (sentIds->from >= sentIds->till)) {
+		if (!current || !history || sentIds->nothingSent()) {
 			latch->countDown();
 			return;
 		}
@@ -209,7 +197,8 @@ bool sendDocumentSync(const base::weak_ptr<Main::Session> &session,
 		auto safeAction = action;
 		safeAction.history = history;
 		auto size = lst.files.size();
-		*sentIds = IdsTakenLater(current);
+		sentIds->files = std::make_shared<std::vector<MsgId>>();
+		safeAction.fileIds = sentIds->files;
 		current->api().sendFiles(
 			std::move(lst),
 			type,
@@ -271,12 +260,13 @@ bool sendVoiceSync(const base::weak_ptr<Main::Session> &session,
 		if (!current) {
 			return;
 		}
-		*sentIds = IdsTakenLater(current);
+		sentIds->files = std::make_shared<std::vector<MsgId>>();
 		const auto to = FileLoadTo(
 			peerId,
 			action.options,
 			action.replyTo,
-			action.replaceMediaOf);
+			action.replaceMediaOf,
+			sentIds->files);
 		current->api().fileLoader()->addTask(
 			std::make_unique<FileLoadTask>(FileLoadTask::VoiceArgs{
 				.session = current,

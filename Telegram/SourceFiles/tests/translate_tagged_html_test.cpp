@@ -27,7 +27,10 @@ void RoundTrip(const TaggedText &source, const char *what) {
 		auto length = 0;
 		for (const auto &found : result.spans) {
 			if (found.id == span.id) {
-				Require(found.offset >= span.offset, what);
+				Require(found.offset >= span.offset
+					&& found.offset + found.length
+						<= span.offset + span.length
+					&& found.untranslated == span.untranslated, what);
 				length += found.length;
 			}
 		}
@@ -45,6 +48,14 @@ int main() {
 		"escaping");
 	RoundTrip(plain, "plain");
 	RoundTrip({}, "empty");
+	const auto indented = TaggedText{ QStringLiteral("a\n    b\n\tc\n\n d") };
+	RoundTrip(indented, "indents");
+	Require(DecodeTagged(
+		QStringLiteral("a<br> b<br> c<br><br> d"),
+		indented).text == indented.text, "collapsed indents");
+	Require(DecodeTagged(
+		QStringLiteral("a<br> b"),
+		indented).text == QStringLiteral("a\nb"), "other line count");
 
 	const auto text = QStringLiteral("0123456789");
 	RoundTrip({ text, { { 2, 6, 0 }, { 4, 2, 1 } } }, "nested");
@@ -71,6 +82,9 @@ int main() {
 		"Hallo gro\u00DFe Welt, schau dir diesen netten Link an\n"
 		"int main = 1;"), "translated text");
 	Require(translated.spans.size() == 4, "translated spans");
+	for (auto i = 0; i != 4; ++i) {
+		Require(translated.spans[i].id == i, "translated ids");
+	}
 	Require(Part(translated, 0) == QStringLiteral("gro\u00DFe"), "bold");
 	Require(Part(translated, 1) == QStringLiteral("diesen netten Link"), "link");
 	Require(Part(translated, 2) == QStringLiteral("netten"), "nested");

@@ -239,7 +239,7 @@ void MultiThreadTranslator::startTranslation(const StartTranslationArgs &args) {
 	};
 
 	// The last use of one of the concurrent slots for this text.
-	auto finishOne = [weakState, finishSuccess]() mutable
+	auto finishOne = [weakState, finishSuccess, finishFail]() mutable
 	{
 		const auto state = weakState.lock();
 		if (!state || state->finished) {
@@ -247,7 +247,11 @@ void MultiThreadTranslator::startTranslation(const StartTranslationArgs &args) {
 		}
 		state->inProgress--;
 		if (state->nextIndex >= state->total && state->inProgress == 0) {
-			finishSuccess();
+			if (state->succeeded) {
+				finishSuccess();
+			} else {
+				finishFail();
+			}
 		} else if (state->pump) {
 			state->pump();
 		}
@@ -293,11 +297,10 @@ void MultiThreadTranslator::startTranslation(const StartTranslationArgs &args) {
 			state->retryCount[i]++;
 
 			if (state->retryCount[i] >= maxRetries) {
-				// One bad text should not lose the rest, but when nothing gets
-				// translated the service is down and there is no use to go on.
+				// One bad text should not lose the rest, but when several fail
+				// in a row the service is down and there is no use to go on.
 				state->failedInRow++;
-				if (state->succeeded
-					&& state->failedInRow < kMaxFailedInRow) {
+				if (state->failedInRow < kMaxFailedInRow) {
 					finishOne();
 				} else {
 					finishFail();

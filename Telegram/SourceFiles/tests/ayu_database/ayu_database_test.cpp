@@ -149,6 +149,17 @@ void CheckDamageFound() {
 	Require(QFile::exists(kMarker), "damage is marked");
 }
 
+// The app was closed in the middle of the repair.
+void InterruptRepair() {
+	const auto moved = QByteArray("./tdata/ayudata_1.db");
+	for (const auto suffix : { "", "-wal", "-shm" }) {
+		QFile::rename(QString(kPath) + suffix, QString(moved) + suffix);
+	}
+	auto marker = QFile(kMarker);
+	Require(marker.open(QIODevice::WriteOnly), "open the marker");
+	marker.write(moved);
+}
+
 void CheckRepaired() {
 	AyuDatabase::initialize();
 	Require(!QFile::exists(kMarker), "the marker is removed");
@@ -171,6 +182,18 @@ void CheckRepaired() {
 		"new messages are saved");
 }
 
+void CheckRepairedAgain() {
+	AyuDatabase::initialize();
+	Require(!QFile::exists(kMarker), "the marker is removed again");
+	Require(!Damaged(), "the archive is healthy after both repairs");
+	Require(
+		std::atoi(Database().read(
+			"SELECT count(*) FROM DeletedMessage").c_str())
+			> kManyRows * 8 / 10,
+		"an interrupted repair goes on");
+	Require(AyuDatabase::getCount() == 1, "filters are restored again");
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -182,6 +205,10 @@ int main(int argc, char *argv[]) {
 		{ "damage", Damage },
 		{ "check-damage-found", CheckDamageFound },
 		{ "check-repaired", CheckRepaired },
+		{ "damage-again", Damage },
+		{ "check-found-again", CheckDamageFound },
+		{ "interrupt-repair", InterruptRepair },
+		{ "check-repaired-again", CheckRepairedAgain },
 	};
 	if (argc > 1) {
 		for (const auto &[name, method] : stages) {

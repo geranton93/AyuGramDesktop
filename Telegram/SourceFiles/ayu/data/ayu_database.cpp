@@ -21,7 +21,8 @@ using namespace sqlite_orm;
 const auto kDatabasePath = "./tdata/ayudata.db";
 
 // Left by the background check, the archive is rebuilt on the next launch,
-// before the long-lived connection to it is opened.
+// before the long-lived connection to it is opened. Holds the new path of the
+// damaged file while the readable rows are copied from it.
 const auto kDamagedMarkerPath = "./tdata/ayudata.damaged";
 
 auto MakeArchiveStorage(const std::string &path) {
@@ -261,19 +262,42 @@ namespace AyuDatabase {
 
 namespace {
 
-// Returns the new path of the database, empty if it could not be moved.
+// Returns the new path of the database, empty if it could not be moved. The
+// main file goes last, without the other two it would lose recent changes.
 QString moveCurrentDatabase() {
 	const auto from = QString(kDatabasePath);
 	const auto to = QString("./tdata/ayudata_%1.db").arg(base::unixtime::now());
-	if (!QFile::exists(from) || !QFile::rename(from, to)) {
+	if (!QFile::exists(from)) {
 		return QString();
 	}
-	for (const auto suffix : { "-shm", "-wal" }) {
-		if (QFile::exists(from + suffix)) {
-			QFile::rename(from + suffix, to + suffix);
+	auto moved = std::vector<const char*>();
+	for (const auto suffix : { "-shm", "-wal", "" }) {
+		if (!QFile::exists(from + suffix)) {
+			continue;
+		} else if (!QFile::rename(from + suffix, to + suffix)) {
+			for (const auto done : moved) {
+				QFile::rename(to + done, from + done);
+			}
+			return QString();
 		}
+		moved.push_back(suffix);
 	}
 	return to;
+}
+
+QString readDamagedMarker() {
+	QFile marker(kDamagedMarkerPath);
+	return marker.open(QIODevice::ReadOnly)
+		? QString::fromUtf8(marker.readAll())
+		: QString();
+}
+
+bool writeDamagedMarker(const QString &movedPath = QString()) {
+	QFile marker(kDamagedMarkerPath);
+	const auto bytes = movedPath.toUtf8();
+	return marker.open(QIODevice::WriteOnly)
+		&& marker.write(bytes) == bytes.size()
+		&& marker.flush();
 }
 
 // Copies everything that can still be read. The pages before the damaged
@@ -322,6 +346,24 @@ int salvageRows(decltype(storage) &from) {
 	return copied;
 }
 
+// The ids are read from the index and the filters one by one, so that
+// a damaged page loses only the filters it holds.
+int salvageFilters(decltype(storage) &from) {
+	auto copied = 0;
+	const auto ids = from.select(
+		&RegexFilter::id,
+		order_by(&RegexFilter::id));
+	for (const auto &id : ids) {
+		try {
+			storage.replace(from.get<RegexFilter>(id));
+			++copied;
+		} catch (const std::exception &ex) {
+			LOG(("Archive repair: lost a filter: %1").arg(ex.what()));
+		}
+	}
+	return copied;
+}
+
 void salvageDatabase(const QString &path) {
 	auto from = MakeArchiveStorage(path.toStdString());
 	const auto guarded = [](const char *name, auto &&method) {
@@ -343,11 +385,7 @@ void salvageDatabase(const QString &path) {
 		}
 	};
 	guarded("RegexFilter", [&] {
-		const auto rows = from.get_all<RegexFilter>();
-		for (const auto &row : rows) {
-			storage.replace(row);
-		}
-		return int(rows.size());
+		return salvageFilters(from);
 	});
 	guarded("RegexFilterGlobalExclusion", [&] {
 		return salvageRows<RegexFilterGlobalExclusion>(from);
@@ -357,6 +395,15 @@ void salvageDatabase(const QString &path) {
 	});
 	guarded("EditedMessage", [&] {
 		return salvageRows<EditedMessage>(from);
+	});
+	guarded("DeletedDialog", [&] {
+		return salvageRows<DeletedDialog>(from);
+	});
+	guarded("SpyMessageRead", [&] {
+		return salvageRows<SpyMessageRead>(from);
+	});
+	guarded("SpyMessageContentsRead", [&] {
+		return salvageRows<SpyMessageContentsRead>(from);
 	});
 }
 
@@ -408,12 +455,10 @@ void checkForDamage(Fn<void()> damaged) {
 			return;
 		}
 		LOG(("Archive database is damaged, it will be repaired on restart."));
-		QFile marker(kDamagedMarkerPath);
-		if (!marker.open(QIODevice::WriteOnly)) {
+		if (!writeDamagedMarker()) {
 			LOG(("Archive repair: could not write the marker."));
 			return;
 		}
-		marker.close();
 		crl::on_main(std::move(damaged));
 	});
 }
@@ -422,8 +467,18 @@ void initialize() {
 	const std::lock_guard<std::mutex> lock(DatabaseMutex);
 	const auto recover = [&] {
 		try {
-			const auto moved = moveCurrentDatabase();
-			QFile::remove(kDamagedMarkerPath);
+			// Not empty if the previous repair was interrupted. Copying the
+			// same rows again is safe, they keep their ids.
+			auto moved = readDamagedMarker();
+			if (moved.isEmpty() || !QFile::exists(moved)) {
+				const auto had = QFile::exists(kDatabasePath);
+				moved = moveCurrentDatabase();
+				if (had && moved.isEmpty()) {
+					LOG(("Archive repair: could not move the file."));
+					return;
+				}
+				writeDamagedMarker(moved);
+			}
 			storage.sync_schema(true);
 			// The schema is already the latest one. With an older version here
 			// the next launch would migrate it and drop the saved filters.
@@ -431,6 +486,7 @@ void initialize() {
 			if (!moved.isEmpty()) {
 				salvageDatabase(moved);
 			}
+			QFile::remove(kDamagedMarkerPath);
 		} catch (const std::exception &recoveryError) {
 			LOG(("Database recovery failed: %1").arg(recoveryError.what()));
 		} catch (...) {

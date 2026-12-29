@@ -94,13 +94,21 @@ bool sendStickerSync(const base::weak_ptr<Main::Session> &session,
 						 base::weak_ptr<History> targetHistory,
 						 const Fn<bool()> &cancelled);
 
-// Local ids that the messages of one send could take. Used on the main thread.
+// Local ids of the messages of one send. Used on the main thread.
 struct SentIds {
 	MsgId from = 0;
-	MsgId till = 0; // Not included, an empty range means nothing was sent.
+	MsgId till = 0; // Not included.
 
+	// Files take their ids only after they are prepared.
+	std::shared_ptr<std::vector<MsgId>> files;
+
+	[[nodiscard]] bool nothingSent() const {
+		return !files && (from >= till);
+	}
 	[[nodiscard]] bool contains(MsgId id) const {
-		return (id >= from) && (id < till);
+		return files
+			? ranges::contains(*files, id)
+			: ((id >= from) && (id < till));
 	}
 };
 bool waitForMsgSync(

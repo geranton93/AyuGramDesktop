@@ -83,6 +83,20 @@ namespace {
 	return ok ? result : -1;
 }
 
+// The translation collapses the spaces that lines start with.
+[[nodiscard]] std::vector<QString> Indents(const QString &text) {
+	auto result = std::vector<QString>();
+	for (const auto &line : text.split(QChar('\n'))) {
+		auto length = 0;
+		while (length < line.size()
+			&& (line[length] == QChar(' ') || line[length] == QChar('\t'))) {
+			++length;
+		}
+		result.push_back(line.left(length));
+	}
+	return result;
+}
+
 } // namespace
 
 QString EncodeTagged(const TaggedText &source) {
@@ -166,6 +180,11 @@ TaggedText DecodeTagged(const QString &html, const TaggedText &source) {
 	auto opened = std::vector<Open>();
 	auto restored = std::vector<int>();
 	auto skipSpaces = false;
+	auto line = 0;
+	const auto indents = Indents(source.text);
+	const auto sameLines = html.count(
+		QStringLiteral("<br"),
+		Qt::CaseInsensitive) + 1 == int(indents.size());
 	const auto find = [&](int id) -> const TaggedSpan* {
 		const auto i = std::find_if(
 			source.spans.begin(),
@@ -213,8 +232,11 @@ TaggedText DecodeTagged(const QString &html, const TaggedText &source) {
 				if (tag.startsWith(
 						QStringLiteral("br"),
 						Qt::CaseInsensitive)) {
-					// The translation adds a space after the line break.
 					result.text += QChar('\n');
+					++line;
+					if (sameLines) {
+						result.text += indents[line];
+					}
 					skipSpaces = true;
 				} else if (tag.startsWith(
 						QStringLiteral("span"),
@@ -231,7 +253,7 @@ TaggedText DecodeTagged(const QString &html, const TaggedText &source) {
 				continue;
 			}
 		}
-		if (skipSpaces && ch == QChar(' ')) {
+		if (skipSpaces && (ch == QChar(' ') || ch == QChar('\t'))) {
 			++position;
 			continue;
 		}

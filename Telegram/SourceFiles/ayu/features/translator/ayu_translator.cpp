@@ -188,6 +188,16 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 		return id;
 	}
 
+	if (const auto progress = _pending[id].progress) {
+		for (auto i = 0, j = 0; i != int(resultTexts.size()); ++i) {
+			if (j != int(uncachedIndices.size()) && uncachedIndices[j] == i) {
+				++j;
+			} else {
+				progress(i, resultTexts[i]);
+			}
+		}
+	}
+
 	CallbackOne onOne = [this, id, cacheKeys = std::move(cacheKeys), uncachedIndices,
 			texts = std::move(texts), fromLang, toLang](int i, const TextWithEntities &translated)
 	{

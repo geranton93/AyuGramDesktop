@@ -3221,6 +3221,9 @@ void Session::updateEditedMessage(const MTPMessage &data) {
 		}
 	}
 
+	// The edition may take the item out of its album.
+	FiltersController::invalidate(existing);
+
 	if (existing->isLocalUpdateMedia() && data.type() == mtpc_message) {
 		updateExistingMessage(data.c_message());
 	}

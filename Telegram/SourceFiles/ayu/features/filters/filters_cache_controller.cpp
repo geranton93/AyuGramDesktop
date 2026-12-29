@@ -194,9 +194,9 @@ void invalidate(not_null<HistoryItem*> item) {
 		for (const auto& groupItem : group->items) {
 			invalidateSingle(groupItem);
 		}
-	} else {
-		invalidateSingle(item);
 	}
+	// An edited item may have just left the group.
+	invalidateSingle(item);
 }
 
 }
