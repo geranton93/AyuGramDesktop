@@ -1111,6 +1111,9 @@ jobs:
             echo
             printf "Fork-specific release for \`%s\`. The desktop updater and signed update packages use only \`%s\`.\\n" "$TAG" "$FORK_REPOSITORY"
             echo
+            # The top changelog entry must be the one of this version.
+            head -n 1 changelog.txt | grep -qF "$VERSION_STRING "
+            awk 'NR > 1 && /^[0-9]+\.[0-9]+/ { exit } NR > 2' changelog.txt
             echo "This release contains native builds for macOS Intel/Apple Silicon, Windows x86/x64/ARM64, and Linux x64."
             echo
             if [[ "${{ needs.preflight.outputs.macos_signed }}" = 1 ]]; then
