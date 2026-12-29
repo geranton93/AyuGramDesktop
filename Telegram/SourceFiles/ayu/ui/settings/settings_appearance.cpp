@@ -165,7 +165,7 @@ void BuildAvatarCorners(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.steps = AyuUiSettings::kMaxAvatarCorners + 1,
 		.current = settings->avatarCorners(),
 		.onChanged = [=](int val) {
-			AyuSettings::getInstance().setAvatarCorners(val);
+			AyuSettings::getInstance().previewAvatarCorners(val);
 			if (previewRaw) {
 				previewRaw->update();
 			}
