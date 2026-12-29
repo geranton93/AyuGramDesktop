@@ -331,10 +331,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Homebrew has no Intel bottles for current macOS: meson from there
+          # builds Python and CMake from source for an hour.
+          python3 -m pip install meson
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
           brew list wget >/dev/null 2>&1 || brew install wget
           brew list automake >/dev/null 2>&1 || brew install automake
           brew list libtool >/dev/null 2>&1 || brew install libtool
-          brew list meson >/dev/null 2>&1 || brew install meson
           brew list nasm >/dev/null 2>&1 || brew install nasm
           brew list pkg-config >/dev/null 2>&1 || brew install pkg-config
           brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
