@@ -8,16 +8,25 @@
 
 #include "ayu/data/archive_owner.h"
 #include "ayu/data/entities.h"
+#include "ayu/libs/sqlite/sqlite3.h"
 #include "base/unixtime.h"
 #include "data/data_peer_id.h"
 
 #include <algorithm>
+#include <limits>
 #include <mutex>
-#include <optional>
 
 using namespace sqlite_orm;
-auto storage = make_storage(
-	"./tdata/ayudata.db",
+
+const auto kDatabasePath = "./tdata/ayudata.db";
+
+// Left by the background check, the archive is rebuilt on the next launch,
+// before the long-lived connection to it is opened.
+const auto kDamagedMarkerPath = "./tdata/ayudata.damaged";
+
+auto MakeArchiveStorage(const std::string &path) {
+	return make_storage(
+	path,
 	make_table<SchemaVersion>(
 		"SchemaVersion",
 		make_column("id", &SchemaVersion::id, primary_key()),
@@ -27,6 +36,10 @@ auto storage = make_storage(
 			   column<DeletedMessage>(&DeletedMessage::userId),
 			   column<DeletedMessage>(&DeletedMessage::dialogId),
 			   column<DeletedMessage>(&DeletedMessage::topicId),
+			   column<DeletedMessage>(&DeletedMessage::messageId)),
+	make_index("idx_deleted_message_userId_dialogId_messageId",
+			   column<DeletedMessage>(&DeletedMessage::userId),
+			   column<DeletedMessage>(&DeletedMessage::dialogId),
 			   column<DeletedMessage>(&DeletedMessage::messageId)),
 	make_index("idx_edited_message_userId_dialogId_messageId",
 			   column<EditedMessage>(&EditedMessage::userId),
@@ -154,6 +167,9 @@ auto storage = make_storage(
 		make_column("entityCreateDate", &SpyMessageContentsRead::entityCreateDate)
 	)
 );
+}
+
+auto storage = MakeArchiveStorage(kDatabasePath);
 
 namespace {
 
@@ -163,56 +179,9 @@ namespace {
 // access.
 std::mutex DatabaseMutex;
 
-// DeletedMessage/EditedMessage otherwise grow forever: there was no TTL,
-// row cap, or scheduled purge anywhere, only a manual per-dialog "Clear"
-// action. Keep the most recent N rows per table, pruning opportunistically
-// after a write instead of adding a new background timer.
-constexpr auto kMaxArchivedRowsPerTable = 50'000;
 constexpr auto kMaxArchivePageSize = 128;
 constexpr auto kMaxArchiveSearchBytes = std::size_t(4 * 1024);
-
-template<typename Table>
-std::optional<int> &archivedRowCount() {
-	static auto result = std::optional<int>();
-	return result;
-}
-
-void resetArchivedRowCounts() {
-	archivedRowCount<DeletedMessage>().reset();
-	archivedRowCount<EditedMessage>().reset();
-}
-
-template<typename Table>
-void pruneOldestRows(int keep, int added) {
-	// Caller already holds DatabaseMutex.
-	auto &count = archivedRowCount<Table>();
-	try {
-		if (count) {
-			*count += added;
-		} else {
-			count = static_cast<int>(storage.count<Table>());
-		}
-		if (*count <= keep) {
-			return;
-		}
-		const auto excess = *count - keep;
-		const auto cutoffRows = storage.select(
-			columns(column<Table>(&Table::fakeId)),
-			order_by(column<Table>(&Table::fakeId)).asc(),
-			limit(1, offset(excess - 1))
-		);
-		if (cutoffRows.empty()) {
-			count.reset();
-			return;
-		}
-		const auto cutoff = std::get<0>(cutoffRows.front());
-		storage.remove_all<Table>(where(column<Table>(&Table::fakeId) <= cutoff));
-		count = keep;
-	} catch (const std::exception &ex) {
-		count.reset();
-		LOG(("Failed to prune old rows: %1").arg(ex.what()));
-	}
-}
+constexpr auto kSalvagePageSize = 256;
 
 } // namespace
 
@@ -290,37 +259,186 @@ void runMigrations(decltype(storage) &storage) {
 
 namespace AyuDatabase {
 
-void moveCurrentDatabase() {
-	resetArchivedRowCounts();
-	const auto time = base::unixtime::now();
+namespace {
 
-	if (QFile::exists("./tdata/ayudata.db")) {
-		QFile::rename("./tdata/ayudata.db", QString("./tdata/ayudata_%1.db").arg(time));
+// Returns the new path of the database, empty if it could not be moved.
+QString moveCurrentDatabase() {
+	const auto from = QString(kDatabasePath);
+	const auto to = QString("./tdata/ayudata_%1.db").arg(base::unixtime::now());
+	if (!QFile::exists(from) || !QFile::rename(from, to)) {
+		return QString();
 	}
+	for (const auto suffix : { "-shm", "-wal" }) {
+		if (QFile::exists(from + suffix)) {
+			QFile::rename(from + suffix, to + suffix);
+		}
+	}
+	return to;
+}
 
-	if (QFile::exists("./tdata/ayudata.db-shm")) {
-		QFile::rename("./tdata/ayudata.db-shm", QString("./tdata/ayudata_%1.db-shm").arg(time));
+// Copies everything that can still be read. The pages before the damaged
+// place are read forward and the pages after it are read backward.
+template<typename Table>
+int salvageRows(decltype(storage) &from) {
+	const auto id = column<Table>(&Table::fakeId);
+	auto copied = 0;
+	auto first = ID(0);
+	auto last = std::numeric_limits<ID>::max();
+	const auto copy = [&](bool forward) {
+		auto page = kSalvagePageSize;
+		while (true) {
+			auto rows = std::vector<Table>();
+			try {
+				const auto between = where(id > first and id < last);
+				rows = forward
+					? from.get_all<Table>(
+						between,
+						order_by(id).asc(),
+						limit(page))
+					: from.get_all<Table>(
+						between,
+						order_by(id).desc(),
+						limit(page));
+			} catch (const std::exception &) {
+				if (page == 1) {
+					return false;
+				}
+				page = 1;
+				continue;
+			}
+			if (rows.empty()) {
+				return true;
+			}
+			for (const auto &row : rows) {
+				storage.replace(row);
+				(forward ? first : last) = row.fakeId;
+				++copied;
+			}
+		}
+	};
+	if (!copy(true)) {
+		copy(false);
 	}
+	return copied;
+}
 
-	if (QFile::exists("./tdata/ayudata.db-wal")) {
-		QFile::rename("./tdata/ayudata.db-wal", QString("./tdata/ayudata_%1.db-wal").arg(time));
+void salvageDatabase(const QString &path) {
+	auto from = MakeArchiveStorage(path.toStdString());
+	const auto guarded = [](const char *name, auto &&method) {
+		try {
+			storage.begin_transaction();
+			const auto copied = method();
+			storage.commit();
+			LOG(("Archive repair: %1 rows of %2 restored."
+				).arg(copied
+				).arg(name));
+		} catch (const std::exception &ex) {
+			try {
+				storage.rollback();
+			} catch (...) {
+			}
+			LOG(("Archive repair: failed to restore %1: %2"
+				).arg(name
+				).arg(ex.what()));
+		}
+	};
+	guarded("RegexFilter", [&] {
+		const auto rows = from.get_all<RegexFilter>();
+		for (const auto &row : rows) {
+			storage.replace(row);
+		}
+		return int(rows.size());
+	});
+	guarded("RegexFilterGlobalExclusion", [&] {
+		return salvageRows<RegexFilterGlobalExclusion>(from);
+	});
+	guarded("DeletedMessage", [&] {
+		return salvageRows<DeletedMessage>(from);
+	});
+	guarded("EditedMessage", [&] {
+		return salvageRows<EditedMessage>(from);
+	});
+}
+
+// Runs on a background thread with its own connection, so neither the launch
+// nor the archive writes wait for it.
+bool isDatabaseDamaged() {
+	auto handle = (sqlite3*)nullptr;
+	const auto closeGuard = gsl::finally([&] {
+		sqlite3_close(handle);
+	});
+	const auto isDamagedCode = [](int code) {
+		return ((code & 0xFF) == SQLITE_CORRUPT)
+			|| ((code & 0xFF) == SQLITE_NOTADB);
+	};
+	if (const auto code = sqlite3_open_v2(
+			kDatabasePath,
+			&handle,
+			SQLITE_OPEN_READONLY,
+			nullptr); code != SQLITE_OK) {
+		return isDamagedCode(code);
 	}
+	sqlite3_busy_timeout(handle, 5000);
+
+	auto statement = (sqlite3_stmt*)nullptr;
+	const auto finalizeGuard = gsl::finally([&] {
+		sqlite3_finalize(statement);
+	});
+	if (const auto code = sqlite3_prepare_v2(
+			handle,
+			"PRAGMA quick_check(1)",
+			-1,
+			&statement,
+			nullptr); code != SQLITE_OK) {
+		return isDamagedCode(code);
+	}
+	const auto code = sqlite3_step(statement);
+	if (code != SQLITE_ROW) {
+		return isDamagedCode(code);
+	}
+	const auto text = sqlite3_column_text(statement, 0);
+	return text && (qstrcmp(reinterpret_cast<const char*>(text), "ok") != 0);
+}
+
+} // namespace
+
+void checkForDamage(Fn<void()> damaged) {
+	crl::async([damaged = std::move(damaged)]() mutable {
+		if (!isDatabaseDamaged()) {
+			return;
+		}
+		LOG(("Archive database is damaged, it will be repaired on restart."));
+		QFile marker(kDamagedMarkerPath);
+		if (!marker.open(QIODevice::WriteOnly)) {
+			LOG(("Archive repair: could not write the marker."));
+			return;
+		}
+		marker.close();
+		crl::on_main(std::move(damaged));
+	});
 }
 
 void initialize() {
 	const std::lock_guard<std::mutex> lock(DatabaseMutex);
 	const auto recover = [&] {
 		try {
-			moveCurrentDatabase();
+			const auto moved = moveCurrentDatabase();
+			QFile::remove(kDamagedMarkerPath);
 			storage.sync_schema(true);
 			// The schema is already the latest one. With an older version here
 			// the next launch would migrate it and drop the saved filters.
 			storage.replace(SchemaVersion{1, kLatestVersion});
+			if (!moved.isEmpty()) {
+				salvageDatabase(moved);
+			}
 		} catch (const std::exception &recoveryError) {
 			LOG(("Database recovery failed: %1").arg(recoveryError.what()));
 		} catch (...) {
 		}
 	};
+	if (QFile::exists(kDamagedMarkerPath)) {
+		recover();
+	}
 	try {
 		storage.sync_schema(true);
 
@@ -351,22 +469,16 @@ void initialize() {
 
 void addEditedMessage(const EditedMessage &message) {
 	const std::lock_guard<std::mutex> lock(DatabaseMutex);
-	auto saved = false;
 	try {
 		storage.begin_transaction();
 		storage.insert(message);
 		storage.commit();
-		saved = true;
 	} catch (std::exception &ex) {
 		try {
 			storage.rollback();
 		} catch (...) {
 		}
-		archivedRowCount<EditedMessage>().reset();
 		LOG(("Failed to save edited message for some reason: %1").arg(ex.what()));
-	}
-	if (saved) {
-		pruneOldestRows<EditedMessage>(kMaxArchivedRowsPerTable, 1);
 	}
 }
 
@@ -415,9 +527,7 @@ void removeEditedMessage(ID fakeId) {
 		storage.remove_all<EditedMessage>(
 			where(column<EditedMessage>(&EditedMessage::fakeId) == fakeId)
 		);
-		archivedRowCount<EditedMessage>().reset();
 	} catch (std::exception &ex) {
-		archivedRowCount<EditedMessage>().reset();
 		LOG(("Failed to remove edited message: %1").arg(ex.what()));
 	}
 }
@@ -431,7 +541,6 @@ void addDeletedMessages(std::span<const DeletedMessage> messages) {
 		return;
 	}
 	const std::lock_guard<std::mutex> lock(DatabaseMutex);
-	auto inserted = 0;
 	try {
 		storage.begin_transaction();
 		for (const auto &message : messages) {
@@ -451,7 +560,6 @@ void addDeletedMessages(std::span<const DeletedMessage> messages) {
 				continue;
 			}
 			storage.insert(message);
-			++inserted;
 		}
 		storage.commit();
 	} catch (std::exception &ex) {
@@ -459,12 +567,7 @@ void addDeletedMessages(std::span<const DeletedMessage> messages) {
 			storage.rollback();
 		} catch (...) {
 		}
-		archivedRowCount<DeletedMessage>().reset();
 		LOG(("Failed to save deleted messages batch for some reason: %1").arg(ex.what()));
-		return;
-	}
-	if (inserted) {
-		pruneOldestRows<DeletedMessage>(kMaxArchivedRowsPerTable, inserted);
 	}
 }
 
@@ -544,9 +647,7 @@ void removeDeletedMessage(ID accountId, ID userId, ID dialogId, ID messageId) {
 				column<DeletedMessage>(&DeletedMessage::messageId) == messageId
 			)
 		);
-		archivedRowCount<DeletedMessage>().reset();
 	} catch (std::exception &ex) {
-		archivedRowCount<DeletedMessage>().reset();
 		LOG(("Failed to remove deleted message: %1").arg(ex.what()));
 	}
 }
@@ -561,9 +662,7 @@ void clearDeletedMessages(ID accountId, ID userId, ID dialogId, ID topicId) {
 				(column<DeletedMessage>(&DeletedMessage::topicId) == topicId or topicId == 0)
 			)
 		);
-		archivedRowCount<DeletedMessage>().reset();
 	} catch (const std::exception &ex) {
-		archivedRowCount<DeletedMessage>().reset();
 		LOG(("Failed to clear deleted messages: %1").arg(ex.what()));
 	}
 }
