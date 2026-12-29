@@ -13,11 +13,13 @@
 
 #include <QTimer>
 
+#include <chrono>
+
 namespace {
 
 constexpr auto kPrimaryUrl = "https://update.ayugram.one/rc/current/desktop2";
 constexpr auto kExteraUrl = "https://api.exteragram.app/api/v1/profiles/compact";
-constexpr auto kFetchTimeout = 15 * 1000;
+constexpr auto kFetchTimeout = std::chrono::seconds(15);
 
 // Without this, every single cold start re-paid the full kFetchTimeout
 // against the primary endpoint before falling back, even for a user whose
