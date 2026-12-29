@@ -20,11 +20,12 @@ migration.
    `v7.2.7-beta` (a descriptive suffix is also accepted).
 3. `Fork release` validates the tag against the source version, checks the
    signed root manifest, and refuses to run outside `geranton93/AyuGramDesktop`.
-4. The matrix builds macOS Intel and Apple Silicon, Windows x86/x64/ARM64,
-   and Linux x64. Every platform builds `Telegram`, `Updater`, and `Packer`
-   with auto-update enabled.
+4. The matrix builds macOS Intel and Apple Silicon (macOS 12 or newer),
+   Windows x86/x64/ARM64, and Linux x64. Every platform builds `Telegram`,
+   `Updater`, and `Packer` with auto-update enabled. Windows ARM64 has no
+   Whisper transcription, ggml does not build for ARM with MSVC.
 5. Platform binaries and installers are signed before the update payload is
-   packed. The update helper signs the TDUP signing input with both channel
+   packed, if the signing secrets are set. The update helper signs the TDUP signing input with both channel
    keys, and `Packer` performs the same verification used by the client before
    the artifact is uploaded.
 6. The publish job uploads the installers, portable archives, checksums, and
@@ -37,10 +38,31 @@ asset cannot replace an already published version, and an exact retry is
 idempotent. A feed never points to an asset that is not under the fork's
 canonical Release URL.
 
+A client installs an update only when the feed version is higher than its own,
+so a release with the version of an already installed build reaches nobody:
+raise `Telegram/build/version` first.
+
+## Build check
+
+Run `Fork release` from the Actions tab with `check_only` to build a branch
+without publishing anything. It needs no tag and accepts the public sample API
+ID. The installers are kept as workflow artifacts for 14 days, the signed
+update packages are verified and deleted. `platforms` limits the check to some
+of `armac mac win win64 winarm linux`. Do this before tagging a release.
+
+The prepared libraries and the Linux toolchain image are cached, so the first
+run after a dependency change takes hours longer than the next ones.
+
 ## Required repository secrets
 
-The release workflow deliberately fails closed if any of these are missing.
-Set them in the fork repository, not in the upstream repository:
+The release workflow deliberately fails closed if any of the first four are
+missing, or if the API ID is the public sample of Telegram Desktop (17349).
+Register the fork's own ID at [my.telegram.org](https://my.telegram.org), "API
+development tools". The signing secrets are optional: without the
+`AYUGRAM_MACOS_*` and `AYUGRAM_APPLE_*` set the macOS build is ad hoc signed
+and not notarized, without the `AYUGRAM_WINDOWS_*` pair the Windows build is
+unsigned, and the release notes say so. Set them in the fork repository, not
+in the upstream repository:
 
 | Secret | Value |
 | --- | --- |
