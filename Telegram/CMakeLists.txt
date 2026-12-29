@@ -26,8 +26,11 @@ add_subdirectory(codegen)
 add_subdirectory(lib_icu)
 # AyuGram filters
 
+# ggml refuses to build for ARM with MSVC, so the Windows ARM64 build
+# goes without local transcription, the sources are guarded by HAVE_WHISPER.
 set(ayu_whisper_dir "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/whisper.cpp")
-if (EXISTS "${ayu_whisper_dir}/CMakeLists.txt"
+if (NOT (MSVC AND build_winarm)
+    AND EXISTS "${ayu_whisper_dir}/CMakeLists.txt"
     AND EXISTS "${ayu_whisper_dir}/include/whisper.h")
     block(SCOPE_FOR VARIABLES)
         set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
