@@ -47,6 +47,10 @@ if (NOT (MSVC AND build_winarm)
         set(GGML_METAL OFF)
         set(GGML_CCACHE OFF)
         set(GGML_NATIVE OFF)
+        if (MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+            # The BMI2 code uses _pdep_u64, which x86 does not have.
+            set(GGML_BMI2 OFF)
+        endif()
         add_subdirectory(ThirdParty/whisper.cpp whisper_build)
         if (NOT TARGET whisper)
             message(FATAL_ERROR
@@ -3563,6 +3567,11 @@ if (MSVC)
         /IGNORE:4199
         /DELAYLOAD:icu.dll
     )
+    if (DESKTOP_APP_WIN7_BASELINE)
+        # Qt Network needs it, WindowsApp.lib is off the link line here.
+        target_link_libraries(Telegram PRIVATE dnsapi)
+        target_link_options(Telegram PRIVATE /DELAYLOAD:dnsapi.dll)
+    endif()
     if (DESKTOP_APP_WIN7_PROBE)
         # Probe ordinary imports while keeping the optional Win8+ API sets delayed.
         target_link_options(Telegram
