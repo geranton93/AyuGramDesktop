@@ -5079,6 +5079,9 @@ void HistoryItem::setTextValue(TextWithEntities text, bool force) {
 	const auto had = !_text.empty();
 	_text = std::move(text);
 	RemoveComponents(HistoryMessageTranslation::Bit());
+	if (had) {
+		FiltersController::invalidate(this);
+	}
 	if (had || force) {
 		history()->owner().requestItemTextRefresh(this);
 	}

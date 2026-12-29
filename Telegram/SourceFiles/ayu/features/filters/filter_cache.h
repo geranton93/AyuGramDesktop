@@ -19,7 +19,9 @@ using DialogKey = std::pair<uint64, uint64>;
 class MessageCache final {
 public:
 	static constexpr auto kMaxDialogs = 128;
-	static constexpr auto kMaxMessages = 512;
+	// History views ask for every loaded message on each resize. A limit below
+	// the loaded count makes such a pass evict each result before its reuse.
+	static constexpr auto kMaxMessages = 16 * 1024;
 	static constexpr auto kMaxTrackedFilteredMessages = kMaxMessages;
 	// Dialogs remembered for the conservative answer after _entries evicted
 	// them. Kept several times wider than _entries so the answer survives a

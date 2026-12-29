@@ -5,6 +5,8 @@
 #include "unicode/regex.h"
 
 #include <memory>
+#include <string>
+#include <string_view>
 
 namespace FiltersController {
 
@@ -29,6 +31,20 @@ inline constexpr auto kRegexTimeLimit = 10;
 	const auto match = matcher->find(status);
 	// Errors must not become matches when the filter is reversed.
 	return U_SUCCESS(status) && (reversed ? !match : match);
+}
+
+// Makes a pattern that matches the UTF-8 text literally.
+[[nodiscard]] inline std::string EscapePattern(std::string_view text) {
+	constexpr auto kSpecial = std::string_view("\\^$.|?*+()[]{}");
+	auto result = std::string();
+	result.reserve(text.size());
+	for (const auto ch : text) {
+		if (kSpecial.find(ch) != std::string_view::npos) {
+			result += '\\';
+		}
+		result += ch;
+	}
+	return result;
 }
 
 } // namespace FiltersController
