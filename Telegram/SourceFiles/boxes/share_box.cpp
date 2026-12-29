@@ -2183,7 +2183,7 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 			auto targetHistories = std::vector<base::weak_ptr<History>>();
 			targetActions.reserve(result.size());
 			targetHistories.reserve(result.size());
-			for (const auto thread : result) {
+			for (const auto &thread : result) {
 				const auto targetHistory = thread->owningHistory();
 				targetActions.emplace_back(thread, options);
 				targetHistories.emplace_back(
@@ -2218,7 +2218,7 @@ ShareBox::SubmitCallback ShareBox::DefaultForwardCallback(
 			auto targetHistories = std::vector<base::weak_ptr<History>>();
 			targetActions.reserve(result.size());
 			targetHistories.reserve(result.size());
-			for (const auto thread : result) {
+			for (const auto &thread : result) {
 				const auto targetHistory = thread->owningHistory();
 				targetActions.emplace_back(thread, options);
 				targetHistories.emplace_back(

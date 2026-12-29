@@ -307,7 +307,7 @@ void AppendUint32(std::vector<char> &result, std::uint32_t value) {
 		}
 		result.push_back(MTP_documentAttributeVideo(
 			MTP_flags(flags),
-			MTP_double(std::max(document->duration(), int64(0)) / 1000.),
+			MTP_double(std::max(document->duration(), crl::time(0)) / 1000.),
 			MTP_int(videoWidth),
 			MTP_int(videoHeight),
 			MTPint(),
