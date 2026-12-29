@@ -391,6 +391,8 @@ jobs:
           # Xcode signs nothing: the next step signs the bundle inside-out,
           # and TelegramWidgetHelper is signed by its own POST_BUILD command
           # before its identity is recorded in Telegram.
+          # No LTO: its single link ran for over three hours without an end on
+          # a hosted arm64 runner and hit the six hour limit of the job.
           QT=6.12.1 cmake -S . -B out -G Xcode \
             -DCMAKE_CONFIGURATION_TYPES=Release \
             -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
@@ -403,7 +405,7 @@ jobs:
             -DDESKTOP_APP_MAC_ARCH="${{ matrix.arch }}" \
             -DDESKTOP_APP_DISABLE_AUTOUPDATE=OFF \
             -DDESKTOP_APP_DISABLE_SWIFT6=ON \
-            -DDESKTOP_APP_ENABLE_LTO=ON \
+            -DDESKTOP_APP_ENABLE_LTO=OFF \
             -DTDESKTOP_API_ID="$TDESKTOP_API_ID" \
             -DTDESKTOP_API_HASH="$TDESKTOP_API_HASH"
           keep_going=()
