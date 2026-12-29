@@ -153,7 +153,12 @@ void CheckDamageFound() {
 void InterruptRepair() {
 	const auto moved = QByteArray("./tdata/ayudata_1.db");
 	for (const auto suffix : { "", "-wal", "-shm" }) {
-		QFile::rename(QString(kPath) + suffix, QString(moved) + suffix);
+		const auto from = QString(kPath) + suffix;
+		if (!*suffix || QFile::exists(from)) {
+			Require(
+				QFile::rename(from, QString(moved) + suffix),
+				"move for the interrupted repair");
+		}
 	}
 	auto marker = QFile(kMarker);
 	Require(marker.open(QIODevice::WriteOnly), "open the marker");
