@@ -96,6 +96,10 @@ for macArch in ('arm64', 'x86_64'):
         error(macOption + ' requires a fresh Qt install prefix.')
     macSingleArch = macArch
 
+# On an Intel host libjxl adds x86 only flags to a universal build. This and
+# the other libraries that only the app links are built for it alone there.
+macLeafArchs = 'x86_64' if macSingleArch == 'x86_64' else 'x86_64;arm64'
+
 pathPrefixes = [
     'ThirdParty\\msys64\\ucrt64\\bin',
     'ThirdParty\\jom',
@@ -1124,7 +1128,7 @@ release:
     cmake --install . --config Release
 mac:
     cmake . \\
-        -D CMAKE_OSX_ARCHITECTURES="x86_64;arm64" \\
+        -D CMAKE_OSX_ARCHITECTURES=""" + f'"{macLeafArchs}"' + """ \\
         -D CMAKE_INSTALL_PREFIX:STRING=$USED_PREFIX \\
         ${cmake_defines}
     cmake --build . --config MinSizeRel
@@ -1449,7 +1453,7 @@ release:
     cmake --install . --config Release
 mac:
     cmake . \\
-        -D CMAKE_OSX_ARCHITECTURES="x86_64;arm64" \\
+        -D CMAKE_OSX_ARCHITECTURES=""" + f'"{macLeafArchs}"' + """ \\
         -D CMAKE_INSTALL_PREFIX:STRING=$USED_PREFIX \\
         -D BUILD_SHARED_LIBS=OFF \\
         -D BUILD_DOCUMENTATION=OFF \\
@@ -1499,7 +1503,7 @@ mac:
         -D ALSOFT_UTILS=OFF \\
         -D ALSOFT_TESTS=OFF \\
         -D LIBTYPE:STRING=STATIC \\
-        -D CMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+        -D CMAKE_OSX_ARCHITECTURES=""" + f'"{macLeafArchs}"' + """
     cmake --build build
     cmake --install build
 """)
@@ -2021,7 +2025,7 @@ mac:
         cd out/$BUILD_CONFIG
         cmake \
             -DCMAKE_BUILD_TYPE=$BUILD_CONFIG \
-            -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
+            -DCMAKE_OSX_ARCHITECTURES=""" + f'"{macLeafArchs}"' + """ \
             -DOPENSSL_FOUND=1 \
             -DOPENSSL_INCLUDE_DIR=$LIBS_DIR/openssl3/include \
             -DOPENSSL_SSL_LIBRARY=$LIBS_DIR/openssl3/libssl.a \
