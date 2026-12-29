@@ -142,7 +142,7 @@ void STTManager::transcribe(
 		const QString &filePath,
 		std::function<void(QString)> callback,
 		std::function<bool()> cancelled) {
-	const auto &settings = AyuSettings::getInstance();
+	[[maybe_unused]] const auto &settings = AyuSettings::getInstance();
 
 #if defined(Q_OS_MAC)
 	if (settings.sttEngine() == STTEngine::AppleSpeech) {
