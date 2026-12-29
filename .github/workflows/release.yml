@@ -51,7 +51,7 @@ jobs:
       - name: Check out the tagged source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
 
       - name: Select the platforms
@@ -241,7 +241,7 @@ jobs:
       - name: Check out the tagged source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           submodules: recursive
 
@@ -582,7 +582,7 @@ jobs:
       - name: Check out the tagged source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           submodules: recursive
 
@@ -848,7 +848,7 @@ jobs:
       - name: Check out the tagged source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
 
       - name: Restore the toolchain image
@@ -893,7 +893,7 @@ jobs:
       - name: Check out the tagged source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           submodules: recursive
 
