@@ -62,6 +62,7 @@ usedPrefix = os.path.realpath(os.path.join(libsDir, 'local'))
 optionsList = [
     'skip-release',
     'mac-arm64-release',
+    'mac-x86_64-release',
     'build-stackwalk',
     'qt-asserts',
 ]
@@ -79,13 +80,21 @@ for arg in sys.argv[1:]:
         customRunCommand = True
         runCommand.append('shell')
 
-macArm64Release = 'mac-arm64-release' in options
-if macArm64Release:
-    if (not mac or os.uname().machine != 'arm64'
+# Builds Qt and tg_owt for the host architecture and for Release only, the
+# universal Debug and Release trees do not fit on the disk of a CI runner.
+macSingleArch = ''
+for macArch in ('arm64', 'x86_64'):
+    macOption = 'mac-' + macArch + '-release'
+    if not macOption in options:
+        continue
+    if (not mac or os.uname().machine != macArch
             or 'skip-release' in options or 'build-stackwalk' in options):
-        error('mac-arm64-release requires native macOS arm64 and a Release build.')
-    if pathlib.Path(libsDir, 'local', 'Qt-' + qt).exists():
-        error('mac-arm64-release requires a fresh Qt install prefix.')
+        error(macOption + ' requires native macOS ' + macArch + ' and a Release build.')
+    qtCore = pathlib.Path(libsDir, 'local', 'Qt-' + qt, 'lib', 'libQt6Core.a')
+    if qtCore.exists() and subprocess.check_output(
+            ['lipo', '-archs', str(qtCore)], text=True).strip() != macArch:
+        error(macOption + ' requires a fresh Qt install prefix.')
+    macSingleArch = macArch
 
 pathPrefixes = [
     'ThirdParty\\msys64\\ucrt64\\bin',
@@ -1663,18 +1672,19 @@ qtAngleCmake = os.path.realpath(os.path.join(
 # checkouts share Libraries, so the cache key gets the content, not the path
 modifiedEnv['QT_ANGLE_CMAKE'] = qtAngleCmake
 branch = 'v$QT' + ('-lts-lgpl' if qt.startswith('6.2.') else '')
-qtCloneOptions = '--depth 1 --single-branch ' if macArm64Release else ''
-qtSubmoduleOptions = '--depth 1 ' if macArm64Release else ''
-qtMacArchs = 'arm64' if macArm64Release else 'x86_64;arm64'
-qtMacDebugInfo = '' if macArm64Release else '-force-debug-info'
-qtMacReleaseConfigurations = '-release' if macArm64Release else '-debug-and-release'
+qtCloneOptions = '--depth 1 --single-branch ' if macSingleArch else ''
+qtSubmoduleOptions = '--depth 1 ' if macSingleArch else ''
+qtMacArchs = macSingleArch if macSingleArch else 'x86_64;arm64'
+qtMacDebugInfo = '' if macSingleArch else '-force-debug-info'
+qtMacReleaseConfigurations = '-release' if macSingleArch else '-debug-and-release'
 qtMacCleanup = """
     test -f "$USED_PREFIX/Qt-$QT/lib/cmake/Qt6/Qt6Config.cmake"
-    test "$(lipo -archs "$USED_PREFIX/Qt-$QT/lib/libQt6Core.a")" = arm64
+    test "$(lipo -archs "$USED_PREFIX/Qt-$QT/lib/libQt6Core.a")" = """ + macSingleArch + """
     cd "$LIBS_DIR"
     rm -rf "qt_$QT"
     mkdir "qt_$QT"
-""" if macArm64Release else ''
+    echo "$QT" > "qt_$QT/installed.txt"
+""" if macSingleArch else ''
 stage('qt_' + qt, """
     git clone """ + qtCloneOptions + """-b """ + branch + """ https://github.com/qt/qt5.git qt_$QT
     cd qt_$QT
@@ -1862,7 +1872,7 @@ mac:
     cd out/Release
     cmake \
         -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_OSX_ARCHITECTURES=arm64 \
+        -DCMAKE_OSX_ARCHITECTURES=""" + macSingleArch + """ \
         -DTG_OWT_SPECIAL_TARGET=$SPECIAL_TARGET \
         -DTG_OWT_LIBJPEG_INCLUDE_PATH=$MOZJPEG_PATH \
         -DTG_OWT_OPENSSL_INCLUDE_PATH=$LIBS_DIR/openssl3/include \
@@ -1872,7 +1882,7 @@ mac:
         -DTG_OWT_FFMPEG_INCLUDE_PATH=$FFMPEG_PATH \
         -DTG_OWT_DAV1D_INCLUDE_PATH=$DAV1D_PATH ../..
     cmake --build .
-""" if macArm64Release else """
+""" if macSingleArch else """
 mac:
     MOZJPEG_PATH=$USED_PREFIX/include
     OPUS_PATH=$USED_PREFIX/include/opus

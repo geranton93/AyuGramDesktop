@@ -8,20 +8,25 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to build, for example v7.2.7 or v7.2.7-beta"
-        required: true
+        description: "Existing release tag to build, for example v7.2.7 or v7.2.7-beta; leave empty for a build check"
+        required: false
         type: string
-      macos_arm64_only:
-        description: "Build a macOS arm64 installer artifact for manual validation"
+      check_only:
+        description: "Build the selected branch and keep the installers as artifacts, publish nothing"
         type: boolean
         default: false
+      platforms:
+        description: "Platforms of a build check: all, or a list such as 'armac win64' (armac mac win win64 winarm linux)"
+        required: false
+        default: all
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.macos_arm64_only && 'ayugram-arm64-artifact' || 'ayugram-release' }}
-  cancel-in-progress: false
+  group: ${{ inputs.check_only && format('ayugram-check-{0}-{1}', github.ref, inputs.platforms) || 'ayugram-release' }}
+  cancel-in-progress: ${{ inputs.check_only || false }}
 
 env:
   FORK_REPOSITORY: geranton93/AyuGramDesktop
@@ -39,6 +44,9 @@ jobs:
       suffix: ${{ steps.validate.outputs.suffix }}
       macos_signed: ${{ steps.validate.outputs.macos_signed }}
       windows_signed: ${{ steps.validate.outputs.windows_signed }}
+      macos_matrix: ${{ steps.platforms.outputs.macos }}
+      windows_matrix: ${{ steps.platforms.outputs.windows }}
+      linux: ${{ steps.platforms.outputs.linux }}
     steps:
       - name: Check out the tagged source
         uses: actions/checkout@v4
@@ -46,11 +54,51 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 1
 
+      - name: Select the platforms
+        id: platforms
+        shell: python
+        env:
+          CHECK_ONLY: ${{ inputs.check_only || false }}
+          PLATFORMS: ${{ inputs.platforms || 'all' }}
+        run: |
+          import json
+          import os
+          import sys
+
+          macos = [
+              {"arch": "arm64", "feed_platform": "armac", "artifact_arch": "arm", "runner": "macos-26"},
+              {"arch": "x86_64", "feed_platform": "mac", "artifact_arch": "x64", "runner": "macos-26-intel"},
+          ]
+          vs2022 = {"cmake_generator": "Visual Studio 17 2022", "runner": "windows-2022", "toolset": "14.44"}
+          vs2026 = {"cmake_generator": "Visual Studio 18 2026", "runner": "windows-11-vs2026-arm", "toolset": ""}
+          windows = [
+              {"feed_platform": "win", "cmake_arch": "Win32", "platform": "x86", "msvc_arch": "x64_x86", **vs2022},
+              {"feed_platform": "win64", "cmake_arch": "x64", "platform": "x64", "msvc_arch": "x64", **vs2022},
+              {"feed_platform": "winarm", "cmake_arch": "ARM64", "platform": "arm64", "msvc_arch": "arm64", **vs2026},
+          ]
+          known = {entry["feed_platform"] for entry in macos + windows} | {"linux"}
+          selected = set(os.environ["PLATFORMS"].replace(",", " ").split())
+          if selected == {"all"}:
+              selected = known
+          elif os.environ["CHECK_ONLY"] != "true":
+              sys.exit("A release is always built for all platforms.")
+          if not selected or selected - known:
+              sys.exit("Unknown platforms: " + os.environ["PLATFORMS"])
+
+          def matrix(entries):
+              return json.dumps([entry for entry in entries if entry["feed_platform"] in selected])
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"macos={matrix(macos)}\n")
+              output.write(f"windows={matrix(windows)}\n")
+              output.write(f"linux={'1' if 'linux' in selected else '0'}\n")
+
       - name: Validate identity, version, trust material and secrets
         id: validate
         shell: bash
         env:
           TAG_INPUT: ${{ inputs.tag }}
+          CHECK_ONLY: ${{ inputs.check_only || false }}
           TDESKTOP_API_ID: ${{ secrets.TDESKTOP_API_ID }}
           TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
           AYUGRAM_UPDATE_RELEASE_PRIVATE_KEY: ${{ secrets.AYUGRAM_UPDATE_RELEASE_PRIVATE_KEY }}
@@ -67,13 +115,17 @@ jobs:
           set -euo pipefail
 
           test "$GITHUB_REPOSITORY" = "$FORK_REPOSITORY"
+          app_version_string="$(awk '$1 == "AppVersionStr" { print $2 }' Telegram/build/version)"
           tag="${TAG_INPUT:-$GITHUB_REF_NAME}"
+          if [[ "$CHECK_ONLY" == true ]]; then
+            tag="v$app_version_string-check"
+          fi
           [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]
           tag_version="${BASH_REMATCH[1]}"
           tag_suffix="${BASH_REMATCH[2]:-}"
 
           app_version="$(awk '$1 == "AppVersion" { print $2 }' Telegram/build/version)"
-          version_string="$(awk '$1 == "AppVersionStr" { print $2 }' Telegram/build/version)"
+          version_string="$app_version_string"
           beta_channel="$(awk '$1 == "BetaChannel" { print $2 }' Telegram/build/version)"
           test -n "$app_version"
           test -n "$version_string"
@@ -99,8 +151,11 @@ jobs:
           [[ "$TDESKTOP_API_ID" =~ ^[0-9]+$ ]]
           [[ "$TDESKTOP_API_HASH" =~ ^[a-fA-F0-9]{32}$ ]]
           if [[ "$TDESKTOP_API_ID" == 17349 ]]; then
-            echo "A release requires the fork's own Telegram API ID." >&2
-            exit 1
+            if [[ "$CHECK_ONLY" != true ]]; then
+              echo "::error::TDESKTOP_API_ID is the public sample of Telegram Desktop. A release requires the fork's own ID, see docs/fork-release.md."
+              exit 1
+            fi
+            echo "::warning::TDESKTOP_API_ID is the public sample of Telegram Desktop, a release will be refused until it is replaced."
           fi
           missing=0
           for name in \
@@ -175,13 +230,13 @@ jobs:
   build-macos:
     name: macOS ${{ matrix.arch }}
     needs: preflight
+    if: ${{ needs.preflight.outputs.macos_matrix != '[]' }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.macos_arm64_only && '[{"arch":"arm64","feed_platform":"armac","artifact_arch":"arm","runner":"xcode-27"}]' || '[{"arch":"arm64","feed_platform":"armac","artifact_arch":"arm","runner":"macos-26"},{"arch":"x86_64","feed_platform":"mac","artifact_arch":"x64","runner":"macos-26"}]') }}
+        include: ${{ fromJSON(needs.preflight.outputs.macos_matrix) }}
     runs-on: ${{ matrix.runner }}
-    env:
-      MACOS_ARM64_ONLY: ${{ inputs.macos_arm64_only || false }}
+    timeout-minutes: 360
     steps:
       - name: Check out the tagged source
         uses: actions/checkout@v4
@@ -247,6 +302,31 @@ jobs:
           xcodebuild -version
           xcrun clang --version
 
+      - name: Free disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h /
+          # The libraries and the build tree need most of the runner's disk.
+          selected="$(cd "$(xcode-select -p)/../.." && pwd -P)"
+          for path in /Applications/Xcode*.app; do
+            [[ -d "$path" && ! -L "$path" ]] || continue
+            [[ "$(cd "$path" && pwd -P)" != "$selected" ]] || continue
+            sudo rm -rf "$path"
+          done
+          xcrun simctl delete all >/dev/null 2>&1 || true
+          xcrun simctl runtime delete all >/dev/null 2>&1 || true
+          sudo rm -rf "$HOME/Library/Android" /usr/local/share/dotnet "$HOME/.dotnet"
+          df -h /
+
+      - name: Restore the prepared libraries
+        id: libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: ../Libraries
+          key: ayugram-libraries-macos-${{ matrix.arch }}-${{ hashFiles('Telegram/build/prepare/prepare.py', 'Telegram/build/qt_version.py') }}
+          restore-keys: ayugram-libraries-macos-${{ matrix.arch }}-
+
       - name: Prepare native dependencies
         shell: bash
         run: |
@@ -259,15 +339,17 @@ jobs:
           brew list pkg-config >/dev/null 2>&1 || brew install pkg-config
           brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
           df -h .
-          if [[ "$MACOS_ARM64_ONLY" == true ]]; then
-            TDESKTOP_MAC_TOOLCHAIN=system MACOSX_DEPLOYMENT_TARGET=12.0 \
-              python3 Telegram/build/prepare/prepare.py mac-arm64-release silent
-            test -s ../Libraries/local/lib/libtdesktop_rust.a
-            test -s ../Libraries/local/src/wallet_engine/wallet_engine.cpp
-            rm -rf ../Libraries/tdesktop_rust/target ../Libraries/wallet-engine/bindgen/cpp/target
-          else
-            python3 Telegram/build/prepare/prepare.py silent
-          fi
+          TDESKTOP_MAC_TOOLCHAIN=system MACOSX_DEPLOYMENT_TARGET=12.0 \
+            python3 Telegram/build/prepare/prepare.py mac-${{ matrix.arch }}-release silent
+          test -s ../Libraries/local/lib/libtdesktop_rust.a
+          test -s ../Libraries/local/src/wallet_engine/wallet_engine.cpp
+          # Everything of these two that Telegram needs is in Libraries/local.
+          rm -rf ../Libraries/tdesktop_rust/target ../Libraries/wallet-engine/bindgen/cpp/target
+          echo prepared > ../Libraries/tdesktop_rust/installed.txt
+          bash Telegram/build/libraries_prune.sh ../Libraries local \
+            -name '*.a' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' \
+            -o -name installed.txt -o -name macos_toolchain.json \
+            -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -perm +111
           df -h .
 
           # TelegramWidgetHelper builds its Rust part with cargo while CMake
@@ -289,6 +371,13 @@ jobs:
           done
           echo "TDESKTOP_CARGO=$rust/cargo/bin/cargo" >> "$GITHUB_ENV"
 
+      - name: Save the prepared libraries
+        if: steps.libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ../Libraries
+          key: ${{ steps.libraries.outputs.cache-primary-key }}
+
       - name: Build AyuGram and Packer
         shell: bash
         env:
@@ -296,23 +385,14 @@ jobs:
           TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
         run: |
           set -euo pipefail
-          args=(-S . -B out -G Xcode)
-          targets=(Telegram Packer)
-          parallel=(--parallel)
-          if [[ "$MACOS_ARM64_ONLY" == true ]]; then
-            targets=(Telegram)
-            parallel=(--parallel 3)
-            args+=(
-              -DCMAKE_CONFIGURATION_TYPES=Release
-              -DCMAKE_OSX_ARCHITECTURES=arm64
-              -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
-              -DCMAKE_XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS=NO
-            )
-          fi
           # Xcode signs nothing: the next step signs the bundle inside-out,
           # and TelegramWidgetHelper is signed by its own POST_BUILD command
           # before its identity is recorded in Telegram.
-          QT=6.12.1 cmake "${args[@]}" \
+          QT=6.12.1 cmake -S . -B out -G Xcode \
+            -DCMAKE_CONFIGURATION_TYPES=Release \
+            -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DCMAKE_XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS=NO \
             -DPython3_EXECUTABLE="$(command -v python3)" \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
             -DTDESKTOP_CARGO="$TDESKTOP_CARGO" \
@@ -323,21 +403,22 @@ jobs:
             -DDESKTOP_APP_ENABLE_LTO=ON \
             -DTDESKTOP_API_ID="$TDESKTOP_API_ID" \
             -DTDESKTOP_API_HASH="$TDESKTOP_API_HASH"
-          cmake --build out --config Release --target "${targets[@]}" "${parallel[@]}"
+          keep_going=()
+          if [[ "${{ inputs.check_only || false }}" == true ]]; then
+            keep_going=(-- -IDEBuildingContinueBuildingAfterErrors=YES)
+          fi
+          cmake --build out --config Release --target Telegram Packer \
+            --parallel "$(sysctl -n hw.logicalcpu)" ${keep_going[@]+"${keep_going[@]}"}
           app=out/Release/AyuGram.app
           test -d "$app"
           test -f "$app/Contents/Helpers/TelegramWidgetHelper"
-          if [[ "$MACOS_ARM64_ONLY" != true ]]; then
-            test -x out/Release/Packer
-          fi
+          test -x out/Release/Packer
           python3 Telegram/build/sign_mac.py --check "$app"
           python3 Telegram/build/check_widget_helper_identity.py \
             --kind cdhash --build-dir out \
             --helper "$app/Contents/Helpers/TelegramWidgetHelper"
-          if [[ "$MACOS_ARM64_ONLY" == true ]]; then
-            rm -rf out/widget_helper_rust/target
-            df -h .
-          fi
+          rm -rf out/widget_helper_rust/target
+          df -h .
 
       - name: Sign, notarize and package macOS artifacts
         shell: bash
@@ -434,11 +515,9 @@ jobs:
           fi
           check_bundle "$app"
 
-          if [[ "$MACOS_ARM64_ONLY" != true ]]; then
-            dmg="$artifact/td-setup-mac-${{ matrix.artifact_arch }}-${version}${suffix}.dmg"
-            hdiutil create -volname "AyuGram Desktop" \
-              -srcfolder "$app" -ov -format UDZO "$dmg"
-          fi
+          dmg="$artifact/td-setup-mac-${{ matrix.artifact_arch }}-${version}${suffix}.dmg"
+          hdiutil create -volname "AyuGram Desktop" \
+            -srcfolder "$app" -ov -format UDZO "$dmg"
           portable="$artifact/td-portable-mac-${{ matrix.artifact_arch }}-${version}${suffix}.zip"
           ditto -c -k --keepParent "$app" "$portable"
 
@@ -446,32 +525,32 @@ jobs:
           mkdir -p "$verify_root/zip"
           ditto -x -k "$portable" "$verify_root/zip"
           check_bundle "$verify_root/zip/AyuGram.app"
-          if [[ "$MACOS_ARM64_ONLY" != true ]]; then
-            dmg_mount="$verify_root/dmg"
-            mkdir -p "$dmg_mount"
-            hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$dmg_mount" "$dmg"
-            dmg_checked=0
-            check_bundle "$dmg_mount/AyuGram.app" || dmg_checked=1
-            hdiutil detach "$dmg_mount" || hdiutil detach -force "$dmg_mount"
-            test "$dmg_checked" = 0
-          fi
+          dmg_mount="$verify_root/dmg"
+          mkdir -p "$dmg_mount"
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$dmg_mount" "$dmg"
+          dmg_checked=0
+          check_bundle "$dmg_mount/AyuGram.app" || dmg_checked=1
+          hdiutil detach "$dmg_mount" || hdiutil detach -force "$dmg_mount"
+          test "$dmg_checked" = 0
           rm -rf "$verify_root"
 
-          if [[ "$MACOS_ARM64_ONLY" != true ]]; then
-            printf '%s\n' "$AYUGRAM_UPDATE_RELEASE_PRIVATE_KEY" > "$primary"
-            printf '%s\n' "$AYUGRAM_UPDATE_SECONDARY_PRIVATE_KEY" > "$secondary"
-            chmod 600 "$primary" "$secondary"
-            python3 Telegram/build/package_fork_update.py \
-              --packer "$release/Packer" \
-              --release-dir "$release" \
-              --output-dir "$artifact" \
-              --keys-dir Telegram/Resources/update \
-              --primary-key "$primary" \
-              --secondary-key "$secondary" \
-              --openssl "$(brew --prefix openssl@3)/bin/openssl" \
-              --target mac --arch "$arch" \
-              --version "${{ needs.preflight.outputs.version }}" \
-              --channel "${{ needs.preflight.outputs.channel }}"
+          printf '%s\n' "$AYUGRAM_UPDATE_RELEASE_PRIVATE_KEY" > "$primary"
+          printf '%s\n' "$AYUGRAM_UPDATE_SECONDARY_PRIVATE_KEY" > "$secondary"
+          chmod 600 "$primary" "$secondary"
+          python3 Telegram/build/package_fork_update.py \
+            --packer "$release/Packer" \
+            --release-dir "$release" \
+            --output-dir "$artifact" \
+            --keys-dir Telegram/Resources/update \
+            --primary-key "$primary" \
+            --secondary-key "$secondary" \
+            --openssl "$(brew --prefix openssl@3)/bin/openssl" \
+            --target mac --arch "$arch" \
+            --version "${{ needs.preflight.outputs.version }}" \
+            --channel "${{ needs.preflight.outputs.channel }}"
+          if [[ "${{ inputs.check_only || false }}" == true ]]; then
+            # A build check proves the packaging, a signed update must not leave it.
+            rm -f "$artifact"/td-update-*
           fi
           for file in "$artifact"/*; do
             case "$file" in
@@ -490,37 +569,13 @@ jobs:
           retention-days: 14
 
   build-windows:
-    if: ${{ !inputs.macos_arm64_only }}
+    if: ${{ needs.preflight.outputs.windows_matrix != '[]' }}
     name: Windows ${{ matrix.feed_platform }}
     needs: preflight
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: win
-            cmake_arch: Win32
-            cmake_generator: Visual Studio 17 2022
-            platform: x86
-            feed_platform: win
-            runner: windows-2022
-            msvc_arch: x64_x86
-            toolset: '14.44'
-          - target: win64
-            cmake_arch: x64
-            cmake_generator: Visual Studio 17 2022
-            platform: x64
-            feed_platform: win64
-            runner: windows-2022
-            msvc_arch: x64
-            toolset: '14.44'
-          - target: winarm
-            cmake_arch: ARM64
-            cmake_generator: Visual Studio 18 2026
-            platform: arm64
-            feed_platform: winarm
-            runner: windows-11-vs2026-arm
-            msvc_arch: arm64
-            toolset: ''
+        include: ${{ fromJSON(needs.preflight.outputs.windows_matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     steps:
@@ -545,6 +600,14 @@ jobs:
           arch: ${{ matrix.msvc_arch }}
           sdk: ${{ env.SDK }}
           toolset: ${{ matrix.toolset }}
+
+      - name: Restore the prepared libraries
+        id: libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: ../Libraries
+          key: ayugram-libraries-${{ matrix.feed_platform }}-${{ hashFiles('Telegram/build/prepare/prepare.py', 'Telegram/build/qt_version.py') }}
+          restore-keys: ayugram-libraries-${{ matrix.feed_platform }}-
 
       - name: Prepare native dependencies
         shell: pwsh
@@ -576,6 +639,26 @@ jobs:
           }
           Add-Content -Path $env:GITHUB_ENV -Value ('TDESKTOP_CARGO=' + ($cargo -replace '\\', '/'))
 
+      - name: Prune the prepared libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          libraries=../Libraries
+          if [[ "${{ matrix.feed_platform }}" == win64 ]]; then
+            libraries=../Libraries/win64
+          fi
+          bash Telegram/build/libraries_prune.sh "$libraries" tdesktop_rust/out \
+            -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' \
+            -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+          df -h .
+
+      - name: Save the prepared libraries
+        if: steps.libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ../Libraries
+          key: ${{ steps.libraries.outputs.cache-primary-key }}
+
       - name: NuGet sources
         shell: pwsh
         run: |
@@ -605,7 +688,7 @@ jobs:
           $release = Join-Path $env:GITHUB_WORKSPACE 'out\Release'
           if (-not $env:TDESKTOP_CARGO) { throw 'The prepared cargo was not recorded' }
           cmake -S . -B out -G '${{ matrix.cmake_generator }}' -A '${{ matrix.cmake_arch }}' `
-            -DDESKTOP_APP_SPECIAL_TARGET='${{ matrix.target }}' `
+            -DDESKTOP_APP_SPECIAL_TARGET='${{ matrix.feed_platform }}' `
             -DDESKTOP_APP_DISABLE_AUTOUPDATE=OFF `
             -DDESKTOP_APP_ENABLE_LTO=ON `
             "-DTDESKTOP_CARGO=$env:TDESKTOP_CARGO" `
@@ -682,7 +765,7 @@ jobs:
           if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 ISCC.exe was not found' }
           # setup.iss signs through an IDE-configured sha256 SignTool, which hosted runners do not have.
           & $iscc /DMyUnsignedInstaller=1 /DMyAppVersion=$version /DMyAppVersionFull=$versionFull `
-            "/DReleasePath=$release" /DMyBuildTarget=${{ matrix.target }} "/DMyOutputBaseFilename=$setupBase" `
+            "/DReleasePath=$release" /DMyBuildTarget=${{ matrix.feed_platform }} "/DMyOutputBaseFilename=$setupBase" `
             (Join-Path $env:GITHUB_WORKSPACE 'Telegram\build\setup.iss')
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
           $setup = Join-Path $release ($setupBase + '.exe')
@@ -699,7 +782,7 @@ jobs:
           Copy-Item (Join-Path $release 'Updater.exe') $stage
           New-Item -ItemType Directory -Force (Join-Path $stage $helperFolder) | Out-Null
           Copy-Item $helper (Join-Path $stage $helperFolder)
-          if ('${{ matrix.target }}' -ne 'winarm') {
+          if ('${{ matrix.feed_platform }}' -ne 'winarm') {
             $module = Join-Path $release ('modules\${{ matrix.platform }}\d3d\d3dcompiler_47.dll')
             New-Item -ItemType Directory -Force (Join-Path $stage 'modules\${{ matrix.platform }}\d3d') | Out-Null
             Copy-Item $module (Join-Path $stage 'modules\${{ matrix.platform }}\d3d')
@@ -725,10 +808,14 @@ jobs:
             --release-dir $release --output-dir $artifact `
             --keys-dir (Join-Path $env:GITHUB_WORKSPACE 'Telegram\Resources\update') `
             --primary-key $primary --secondary-key $secondary --openssl $openssl `
-            --target '${{ matrix.target }}' --version '${{ needs.preflight.outputs.version }}' `
+            --target '${{ matrix.feed_platform }}' --version '${{ needs.preflight.outputs.version }}' `
             --channel '${{ needs.preflight.outputs.channel }}'
           if ($LASTEXITCODE -ne 0) { throw 'Signed update package creation failed' }
 
+          if ('${{ inputs.check_only || false }}' -eq 'true') {
+            # A build check proves the packaging, a signed update must not leave it.
+            Remove-Item (Join-Path $artifact 'td-update-*') -Force
+          }
           Get-ChildItem $artifact -File | ForEach-Object {
             if ($_.Name.EndsWith('.sha256')) { return }
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -746,11 +833,62 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  build-linux:
-    if: ${{ !inputs.macos_arm64_only }}
-    name: Linux x64
+  # The toolchain image alone takes about three of the six hours a job may run.
+  linux-toolchain:
+    if: ${{ needs.preflight.outputs.linux == '1' }}
+    name: Linux toolchain
     needs: preflight
     runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      # No debug information: the release keeps no symbols, and with it the
+      # image and the build tree outgrow the runner.
+      DEBUG: ''
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 1
+
+      - name: Restore the toolchain image
+        id: image
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/toolchain.tar.zst
+          key: ayugram-linux-toolchain-${{ hashFiles('Telegram/build/docker/centos_env/Dockerfile', 'Telegram/build/docker/centos_env/gen_dockerfile.py') }}
+
+      - name: Build the pinned toolchain image
+        if: steps.image.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          python3 -m pip install --user --break-system-packages jinja2
+          Telegram/build/prepare/linux.sh
+          docker save tdesktop:centos_env | zstd -T0 -q -o "$RUNNER_TEMP/toolchain.tar.zst"
+          ls -lh "$RUNNER_TEMP/toolchain.tar.zst"
+
+      - name: Save the toolchain image
+        if: steps.image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/toolchain.tar.zst
+          key: ${{ steps.image.outputs.cache-primary-key }}
+
+      - name: Hand the toolchain image to the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-toolchain
+          path: ${{ runner.temp }}/toolchain.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  build-linux:
+    name: Linux x64
+    needs: [preflight, linux-toolchain]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
     steps:
       - name: Check out the tagged source
         uses: actions/checkout@v4
@@ -764,15 +902,23 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/ayugram-ccache
-          key: ayugram-linux-ccache-${{ hashFiles('Telegram/build/docker/centos_env/Dockerfile', 'Telegram/build/docker/centos_env/pyproject.toml') }}
+          key: ayugram-linux-ccache-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: ayugram-linux-ccache-
 
-      - name: Build the pinned Linux toolchain image
+      - name: Download the toolchain image
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+          path: ${{ runner.temp }}/toolchain
+
+      - name: Load the toolchain image
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m pip install --user --break-system-packages jinja2
-          Telegram/build/prepare/linux.sh
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          zstd -dc "$RUNNER_TEMP/toolchain/toolchain.tar.zst" | docker load
+          rm -rf "$RUNNER_TEMP/toolchain"
+          df -h .
 
       - name: Build Linux binaries in the pinned toolchain
         shell: bash
@@ -783,18 +929,24 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ayugram-ccache"
           docker run --rm \
-            --cpus="$(nproc)" --memory=12g \
+            --cpus="$(nproc)" --memory=14g \
+            -e KEEP_GOING="${{ inputs.check_only && '1' || '' }}" \
+            -e CCACHE_MAXSIZE=2G -e CCACHE_SLOPPINESS=pch_defines,time_macros \
             -u "$(id -u):$(id -g)" \
             -e TDESKTOP_API_ID -e TDESKTOP_API_HASH \
             -v "$GITHUB_WORKSPACE:/usr/src/tdesktop" \
             -v "$RUNNER_TEMP/ayugram-ccache:/var/cache/ccache" \
             tdesktop:centos_env bash -lc '
               set -euo pipefail
+              unset CCACHE_DISABLE
               # The image ships the Rust toolchain in /opt/rust, TelegramWidgetHelper
               # builds its Rust part with that cargo while CMake builds Telegram.
               cargo="$(command -v cargo)"
               "$cargo" --version
               cmake -S /usr/src/tdesktop -B /usr/src/tdesktop/out -G "Ninja Multi-Config" \
+                -DCMAKE_CONFIGURATION_TYPES=Release \
+                -DCMAKE_C_FLAGS="$CFLAGS -fpch-preprocess" \
+                -DCMAKE_CXX_FLAGS="$CXXFLAGS -fpch-preprocess" \
                 -DTDESKTOP_CARGO="$cargo" \
                 -DDESKTOP_APP_SPECIAL_TARGET=linux \
                 -DDESKTOP_APP_USE_PACKAGED=ON \
@@ -802,7 +954,8 @@ jobs:
                 -DDESKTOP_APP_ENABLE_LTO=ON \
                 -DTDESKTOP_API_ID="$TDESKTOP_API_ID" \
                 -DTDESKTOP_API_HASH="$TDESKTOP_API_HASH"
-              cmake --build /usr/src/tdesktop/out --config Release --target Telegram Packer --parallel
+              cmake --build /usr/src/tdesktop/out --config Release --target Telegram Packer --parallel ${KEEP_GOING:+-- -k 0}
+              ccache -s
             '
           test -x out/Release/AyuGram
           test -x out/Release/Updater
@@ -857,6 +1010,10 @@ jobs:
             --target linux \
             --version "${{ needs.preflight.outputs.version }}" \
             --channel "${{ needs.preflight.outputs.channel }}"
+          if [[ "${{ inputs.check_only || false }}" == true ]]; then
+            # A build check proves the packaging, a signed update must not leave it.
+            rm -f "$artifact"/td-update-*
+          fi
           for file in "$artifact"/*; do
             case "$file" in
               *.sha256) continue ;;
@@ -874,16 +1031,16 @@ jobs:
           retention-days: 14
 
       - name: Save ccache
-        if: always() && steps.cache.outputs.cache-hit != 'true'
+        if: always() && steps.cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/ayugram-ccache
-          key: ayugram-linux-ccache-${{ hashFiles('Telegram/build/docker/centos_env/Dockerfile', 'Telegram/build/docker/centos_env/pyproject.toml') }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   publish:
     name: Publish fork release and update feeds
     needs: [preflight, build-macos, build-windows, build-linux]
-    if: ${{ needs.preflight.result == 'success' && needs.build-macos.result == 'success' && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' }}
+    if: ${{ !inputs.check_only && needs.preflight.result == 'success' && needs.build-macos.result == 'success' && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
