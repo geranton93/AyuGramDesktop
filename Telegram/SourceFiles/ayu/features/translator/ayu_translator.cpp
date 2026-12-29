@@ -7,6 +7,7 @@
 #include "ayu/features/translator/ayu_translator.h"
 
 #include "api/api_text_entities.h"
+#include "base/weak_ptr.h"
 #include "ayu/features/translator/implementations/google.h"
 #include "ayu/features/translator/implementations/microsoft.h"
 #include "ayu/features/translator/implementations/yandex.h"
@@ -61,6 +62,12 @@ TranslateManager::Builder::Builder(
 	  , _provider(provider) {
 }
 
+TranslateManager::Builder &TranslateManager::Builder::progress(
+		std::function<void(int, const TextWithEntities &)> cb) {
+	_progress = std::move(cb);
+	return *this;
+}
+
 TranslateManager::Builder &TranslateManager::Builder::done(std::function<void(const Result &)> cb) {
 	_done = std::move(cb);
 	return *this;
@@ -100,6 +107,7 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 	_pending.emplace(
 		id,
 		Pending{
+			.progress = std::move(req._progress),
 			.done = std::move(req._done),
 			.fail = std::move(req._fail),
 		}
@@ -124,11 +132,10 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 			};
 			texts.push_back(textWithEntities);
 
-			// todo: entities are not considered in cache key
 			const auto key = generateCacheKey(text, fromLang, toLang);
 			cacheKeys.push_back(key);
 
-			if (const auto cached = getFromCache(key)) {
+			if (const auto cached = getFromCache(key, textWithEntities)) {
 				resultTexts.push_back(cached->translatedText);
 			} else {
 				resultTexts.push_back({});
@@ -147,7 +154,7 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 					const auto key = generateMessageCacheKey(peerData->id, msgId, fromLang, toLang);
 					cacheKeys.push_back(key);
 
-					if (const auto cached = getFromCache(key)) {
+					if (const auto cached = getFromCache(key, textWithEntities)) {
 						resultTexts.push_back(cached->translatedText);
 					} else {
 						resultTexts.push_back({});
@@ -181,26 +188,42 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 		return id;
 	}
 
-	CallbackSuccess onSuccess = [this, id, resultTexts = std::move(resultTexts), cacheKeys = std::move(cacheKeys),
-			uncachedIndices = std::move(uncachedIndices), texts = std::move(texts),
-			fromLang, toLang, session = req.session()](const std::vector<TextWithEntities> &translated) mutable
+	CallbackOne onOne = [this, id, cacheKeys = std::move(cacheKeys), uncachedIndices,
+			texts = std::move(texts), fromLang, toLang](int i, const TextWithEntities &translated)
 	{
-		for (size_t i = 0; i < translated.size() && i < uncachedIndices.size(); ++i) {
-			const auto index = uncachedIndices[i];
-			resultTexts[index] = translated[i];
-
-			const auto &key = cacheKeys[index];
-			if (!key.isEmpty()) {
-				insertToCache(
-					key,
-					CacheEntry{
-						.originalText = texts[index],
-						.translatedText = translated[i],
-						.fromLang = fromLang,
-						.toLang = toLang
-					}
-				);
+		const auto index = uncachedIndices[i];
+		const auto &key = cacheKeys[index];
+		if (!key.isEmpty()) {
+			insertToCache(
+				key,
+				CacheEntry{
+					.originalText = texts[index],
+					.translatedText = translated,
+					.fromLang = fromLang,
+					.toLang = toLang
+				}
+			);
+		}
+		if (const auto it = _pending.find(id); it != _pending.end()) {
+			// The callback may start or finish other requests.
+			if (const auto progress = it->second.progress) {
+				progress(index, translated);
 			}
+		}
+	};
+
+	CallbackSuccess onSuccess = [this, id, resultTexts = std::move(resultTexts),
+			uncachedIndices = std::move(uncachedIndices),
+			weak = base::make_weak(req.session())](const std::vector<std::optional<TextWithEntities>> &translated) mutable
+	{
+		const auto session = weak.get();
+		if (!session) {
+			triggerFail(id);
+			return;
+		}
+		// Texts that failed stay empty in the result.
+		for (size_t i = 0; i < translated.size() && i < uncachedIndices.size(); ++i) {
+			resultTexts[uncachedIndices[i]] = translated[i].value_or(TextWithEntities());
 		}
 
 		auto vec = QVector<MTPTextWithEntities>();
@@ -232,6 +255,7 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 			.fromLang = fromLang,
 			.toLang = toLang,
 		},
+		.onOne = std::move(onOne),
 		.onSuccess = std::move(onSuccess),
 		.onFail = std::move(onFail),
 	};
@@ -309,9 +333,15 @@ void TranslateManager::insertToCache(const QString &key, const CacheEntry &entry
 	}
 }
 
-std::optional<TranslateManager::CacheEntry> TranslateManager::getFromCache(const QString &key) {
+std::optional<TranslateManager::CacheEntry> TranslateManager::getFromCache(
+		const QString &key,
+		const TextWithEntities &original) {
 	const auto it = _cacheMap.find(key);
 	if (it == _cacheMap.end()) {
+		return std::nullopt;
+	}
+	// The key does not cover edits of the message, formatting and accounts.
+	if (it->second->second.originalText != original) {
 		return std::nullopt;
 	}
 
