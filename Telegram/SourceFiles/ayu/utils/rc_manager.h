@@ -82,8 +82,6 @@ private:
 	~RCManager();
 
 	void makeRequest();
-	void sendRequest();
-	bool tryRetryWithExteraFallback();
 
 	void readResponse();
 	bool checkResponseLength();
@@ -111,8 +109,6 @@ private:
 	std::unique_ptr<QNetworkAccessManager> _manager = nullptr;
 	QNetworkReply *_reply = nullptr;
 	QByteArray _response;
-	bool _useExteraFallback = false;
-	bool _retryAttempted = false;
 	bool _responseTooLarge = false;
 
 	rpl::lifetime _lifetime;
