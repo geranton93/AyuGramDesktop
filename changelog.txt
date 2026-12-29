@@ -1,3 +1,12 @@
+7.5.5 (29.12.26)
+
+- Keep the whole archive of deleted messages, without the old limit of 50,000.
+- Save and open archived messages many times faster in long chats.
+- Find a damaged archive in the background and recover it on the next launch.
+- Translate several messages at once and keep formatting with Google Translate.
+- Apply message filters again after a message is edited.
+- Fix forwarding that could take another message for its own.
+
 7.5.4 (22.12.26)
 
 - Select several chats in the list to archive, mute or delete together.
