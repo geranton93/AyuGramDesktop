@@ -959,15 +959,17 @@ jobs:
               # builds its Rust part with that cargo while CMake builds Telegram.
               cargo="$(command -v cargo)"
               "$cargo" --version
+              # No LTO: the final link runs out of memory on a hosted runner. The
+              # flags of the image turn it on by themselves, so -fno-lto too.
               cmake -S /usr/src/tdesktop -B /usr/src/tdesktop/out -G "Ninja Multi-Config" \
                 -DCMAKE_CONFIGURATION_TYPES=Release \
-                -DCMAKE_C_FLAGS="$CFLAGS -fpch-preprocess" \
-                -DCMAKE_CXX_FLAGS="$CXXFLAGS -fpch-preprocess" \
+                -DCMAKE_C_FLAGS="$CFLAGS -fno-lto -fpch-preprocess" \
+                -DCMAKE_CXX_FLAGS="$CXXFLAGS -fno-lto -fpch-preprocess" \
                 -DTDESKTOP_CARGO="$cargo" \
                 -DDESKTOP_APP_SPECIAL_TARGET=linux \
                 -DDESKTOP_APP_USE_PACKAGED=ON \
                 -DDESKTOP_APP_DISABLE_AUTOUPDATE=OFF \
-                -DDESKTOP_APP_ENABLE_LTO=ON \
+                -DDESKTOP_APP_ENABLE_LTO=OFF \
                 -DTDESKTOP_API_ID="$TDESKTOP_API_ID" \
                 -DTDESKTOP_API_HASH="$TDESKTOP_API_HASH"
               cmake --build /usr/src/tdesktop/out --config Release --target Telegram Packer --parallel ${KEEP_GOING:+-- -k 0}
