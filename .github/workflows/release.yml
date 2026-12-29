@@ -323,7 +323,8 @@ jobs:
         id: libraries
         uses: actions/cache/restore@v4
         with:
-          path: ../Libraries
+          # Not ../Libraries: the cache action refuses relative paths.
+          path: ${{ runner.workspace }}/Libraries
           key: ayugram-libraries-macos-${{ matrix.arch }}-${{ hashFiles('Telegram/build/prepare/prepare.py', 'Telegram/build/qt_version.py') }}
           restore-keys: ayugram-libraries-macos-${{ matrix.arch }}-
 
@@ -378,7 +379,8 @@ jobs:
         if: steps.libraries.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ../Libraries
+          # Not ../Libraries: the cache action refuses relative paths.
+          path: ${{ runner.workspace }}/Libraries
           key: ${{ steps.libraries.outputs.cache-primary-key }}
 
       - name: Build AyuGram and Packer
@@ -610,7 +612,8 @@ jobs:
         id: libraries
         uses: actions/cache/restore@v4
         with:
-          path: ../Libraries
+          # Not ../Libraries: the cache action refuses relative paths.
+          path: ${{ runner.workspace }}/Libraries
           key: ayugram-libraries-${{ matrix.feed_platform }}-${{ hashFiles('Telegram/build/prepare/prepare.py', 'Telegram/build/qt_version.py') }}
           restore-keys: ayugram-libraries-${{ matrix.feed_platform }}-
 
@@ -667,7 +670,8 @@ jobs:
         if: steps.libraries.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ../Libraries
+          # Not ../Libraries: the cache action refuses relative paths.
+          path: ${{ runner.workspace }}/Libraries
           key: ${{ steps.libraries.outputs.cache-primary-key }}
 
       - name: NuGet sources

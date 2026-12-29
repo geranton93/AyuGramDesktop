@@ -3567,11 +3567,9 @@ if (MSVC)
         /IGNORE:4199
         /DELAYLOAD:icu.dll
     )
-    if (DESKTOP_APP_WIN7_BASELINE)
-        # Qt Network needs it, WindowsApp.lib is off the link line here.
-        target_link_libraries(Telegram PRIVATE dnsapi)
-        target_link_options(Telegram PRIVATE /DELAYLOAD:dnsapi.dll)
-    endif()
+    # Qt Network needs dnsapi, WindowsApp.lib has only a part of it.
+    target_link_libraries(Telegram PRIVATE dnsapi)
+    target_link_options(Telegram PRIVATE /DELAYLOAD:dnsapi.dll)
     if (DESKTOP_APP_WIN7_PROBE)
         # Probe ordinary imports while keeping the optional Win8+ API sets delayed.
         target_link_options(Telegram
