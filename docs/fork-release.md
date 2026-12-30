@@ -25,9 +25,9 @@ migration.
    `Updater`, and `Packer` with auto-update enabled. Windows ARM64 has no
    Whisper transcription, ggml does not build for ARM with MSVC.
 5. Platform binaries and installers are signed before the update payload is
-   packed, if the signing secrets are set. The update helper signs the TDUP signing input with both channel
-   keys, and `Packer` performs the same verification used by the client before
-   the artifact is uploaded.
+   packed, if the signing secrets are set. The update helper signs the TDUP
+   signing input with both channel keys, and `Packer` performs the same
+   verification used by the client before the artifact is uploaded.
 6. The publish job uploads the installers, portable archives, checksums, and
    six platform update payloads to the fork Release. Only after the complete
    set is present does it advance both `updates/current6` and `updates/current2`
@@ -52,6 +52,16 @@ of `armac mac win win64 winarm linux`. Do this before tagging a release.
 
 The prepared libraries and the Linux toolchain image are cached, so the first
 run after a dependency change takes hours longer than the next ones.
+
+Hosted runners set these limits:
+
+- Link time optimization is off on all platforms. With it the final link runs
+  out of memory on Linux and Windows and out of the six hours on macOS.
+- Apple Silicon runners are scarce on weekdays, mostly from 12 to 21 UTC. A
+  job that gets none is cancelled after 15 minutes: run it again later.
+- GitHub can stop all jobs of a repository that uses too much compute, with
+  "repository invocation blocked". Only the owner can sort that out with
+  GitHub Support. Check one or two platforms at a time, not all six.
 
 ## Required repository secrets
 
