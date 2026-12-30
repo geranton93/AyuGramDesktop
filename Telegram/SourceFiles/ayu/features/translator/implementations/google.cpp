@@ -17,7 +17,6 @@
 #include <QtCore/QStringList>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
-#include <QtGui/QTextDocument>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
 
@@ -28,12 +27,6 @@ namespace {
 constexpr auto kGoogleTranslateUrl = "https://translate-pa.googleapis.com/v1/translateHtml";
 constexpr auto kGoogleContentType = "application/json+protobuf";
 constexpr auto kGoogleDefaultApiKey = "AIzaSyATBXajvzQLTDHEQbcpq0Ihe0vWDHmO520";
-
-QString decodeHtmlEntities(const QString &text) {
-	QTextDocument doc;
-	doc.setHtml(text);
-	return doc.toPlainText();
-}
 
 QStringList collectStrings(const QJsonValue &value) {
 	QStringList result;
@@ -89,9 +82,7 @@ QPointer<QNetworkReply> GoogleTranslator::startSingleTranslation(
 	const auto to = toLang.trimmed();
 
 	// The text is sent and returned as HTML.
-	const auto preparedText = text.text.toHtmlEscaped().replace(
-		u"\n"_q,
-		u"<br>"_q);
+	const auto preparedText = Html::toTaggedHtml(text);
 	QJsonArray requestRoot;
 	QJsonArray requestPayload;
 	QJsonArray requestText;
@@ -128,7 +119,7 @@ QPointer<QNetworkReply> GoogleTranslator::startSingleTranslation(
 	QObject::connect(reply,
 					 &QNetworkReply::finished,
 					 reply,
-					 [reply, onSuccess = onSuccess, onFail = onFail, timer]
+					 [reply, onSuccess = onSuccess, onFail = onFail, timer, source = text]
 					 {
 						 if (!reply) return;
 						 timer->stop();
@@ -157,10 +148,7 @@ QPointer<QNetworkReply> GoogleTranslator::startSingleTranslation(
 						 	 if (onFail) onFail();
 						 	 return;
 						 }
-						 const auto decodedText = decodeHtmlEntities(textOutCombined);
-						 if (onSuccess) onSuccess(shouldWrapInHtml()
-						 			  ? Html::htmlToEntities(decodedText)
-						 			  : TextWithEntities{decodedText});
+						 if (onSuccess) onSuccess(Html::fromTaggedHtml(textOutCombined, source));
 					 });
 
 	return reply;

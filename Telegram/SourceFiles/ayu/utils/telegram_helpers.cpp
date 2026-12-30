@@ -347,7 +347,7 @@ void MarkAsReadChatList(
 			mark.push_back(history);
 		}
 	}
-	for (const auto history : mark) {
+	for (const auto &history : mark) {
 		MarkAsReadThread(history, locally);
 	}
 }

@@ -65,11 +65,6 @@ constexpr auto kUserpicSize = 160;
 
 using UpdateFlag = Data::PeerUpdate::Flag;
 
-[[nodiscard]] const std::vector<QString> &IgnoredReasons(
-		not_null<Main::Session*> session) {
-	return session->appConfig().ignoredRestrictionReasons();
-}
-
 [[nodiscard]] int ParseRegistrationDate(const QString &text) {
 	// MM.YYYY
 	if (text.size() != 7 || text[2] != '.') {

@@ -42,5 +42,21 @@ int main() {
 		Require(!FiltersController::MatchPattern(*expensive, reversed, input, status));
 		Require(status == U_REGEX_TIME_OUT);
 	}
-	std::puts("filter_regex_test: normal/reversed matches and timeouts passed");
+
+	const auto literal = std::string("C++ (50% off?) [a.b] {x} ^$|\\ \xD1\x8F");
+	const auto escaped = Compile(FiltersController::EscapePattern(literal).c_str());
+	status = U_ZERO_ERROR;
+	Require(FiltersController::MatchPattern(
+		*escaped,
+		false,
+		icu::UnicodeString::fromUTF8("see " + literal + "!"),
+		status));
+	Require(!FiltersController::MatchPattern(
+		*escaped,
+		false,
+		icu::UnicodeString::fromUTF8("C++ (50% off) [a.b] {x} ^$|\\ \xD1\x8F"),
+		status));
+	Require(U_SUCCESS(status));
+	std::puts("filter_regex_test: normal/reversed matches, timeouts "
+		"and escaping passed");
 }

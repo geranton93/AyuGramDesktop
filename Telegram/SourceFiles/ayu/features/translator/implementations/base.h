@@ -9,6 +9,7 @@
 #include "apiwrap.h"
 
 #include <functional>
+#include <optional>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
 #include <QtCore/QSet>
@@ -21,7 +22,9 @@ class Session;
 
 namespace Ayu::Translator {
 
-using CallbackSuccess = std::function<void(const std::vector<TextWithEntities> &)>;
+// Holds nothing for the texts that could not be translated.
+using CallbackSuccess = std::function<void(const std::vector<std::optional<TextWithEntities>> &)>;
+using CallbackOne = std::function<void(int, const TextWithEntities &)>;
 using CallbackFail = std::function<void()>;
 
 using MultiThreadCallbackSuccess = std::function<void(const TextWithEntities &)>;
@@ -55,6 +58,7 @@ struct StartTranslationArgs
 	PassedData requestData;
 	ParsedData parsedData;
 
+	CallbackOne onOne;
 	CallbackSuccess onSuccess;
 	CallbackFail onFail;
 };
@@ -103,7 +107,7 @@ public:
 
 	~MultiThreadTranslator() override = default;
 
-	[[nodiscard]] virtual int getConcurrencyLimit() const { return 1; }
+	[[nodiscard]] virtual int getConcurrencyLimit() const { return 3; }
 	[[nodiscard]] virtual int getMaxRetries() const { return 3; }
 	[[nodiscard]] virtual int getBaseWaitTimeMs() const { return 1000; }
 

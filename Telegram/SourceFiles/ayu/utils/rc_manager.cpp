@@ -9,48 +9,18 @@
 #include "ayu/ayu_settings.h"
 #include "ayu/utils/rc_config.h"
 #include "base/unixtime.h"
+#include "core/update_config.h"
 #include "core/update_keys.h"
 
 #include <QTimer>
 
+#include <chrono>
+
 namespace {
 
-constexpr auto kPrimaryUrl = "https://update.ayugram.one/rc/current/desktop2";
-constexpr auto kExteraUrl = "https://api.exteragram.app/api/v1/profiles/compact";
-constexpr auto kFetchTimeout = 15 * 1000;
+using namespace std::chrono_literals;
 
-// Without this, every single cold start re-paid the full kFetchTimeout
-// against the primary endpoint before falling back, even for a user whose
-// primary endpoint has been unreachable for a while. Persist the last
-// failure time and skip straight to the fallback for kFallbackStickyPeriod
-// afterwards, so this only gets re-paid periodically rather than on every
-// launch -- not forever, in case the primary endpoint recovers.
-const auto kFallbackMarkerPath = QString("./tdata/rc_fallback_since");
-constexpr auto kFallbackStickyPeriod = 24 * 60 * 60; // 1 day, in seconds
-
-bool ReadFallbackMarker() {
-	QFile file(kFallbackMarkerPath);
-	if (!file.open(QIODevice::ReadOnly)) {
-		return false;
-	}
-	bool ok = false;
-	const auto since = file.readAll().trimmed().toLongLong(&ok);
-	if (!ok) {
-		return false;
-	}
-	return (base::unixtime::now() - since) < kFallbackStickyPeriod;
-}
-
-void WriteFallbackMarker() {
-	QFile file(kFallbackMarkerPath);
-	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-		file.write(QByteArray::number(qint64(base::unixtime::now())));
-	}
-}
-
-void ClearFallbackMarker() {
-	QFile::remove(kFallbackMarkerPath);
-}
+constexpr auto kFetchTimeout = 15s;
 
 }
 
@@ -86,18 +56,12 @@ void RCManager::start() {
 }
 
 void RCManager::makeRequest() {
-	_retryAttempted = false;
-	// Try the primary endpoint again as soon as the marker expires.
-	_useExteraFallback = ReadFallbackMarker();
-	sendRequest();
-}
-
-void RCManager::sendRequest() {
 	if (!_manager) {
 		return;
 	}
 
-	const auto url = QString::fromLatin1(_useExteraFallback ? kExteraUrl : kPrimaryUrl);
+	const auto url = QString::fromLatin1(Core::UpdateConfig::kFeedPrefix)
+		+ u"rc/desktop2"_q;
 	LOG(("RCManager: requesting map"));
 
 	_response.clear();
@@ -139,17 +103,6 @@ void RCManager::sendRequest() {
 			{
 				gotFailure(e);
 			});
-}
-
-bool RCManager::tryRetryWithExteraFallback() {
-	if (_retryAttempted || _useExteraFallback) {
-		return false;
-	}
-	LOG(("RCManager: switching to extera fallback endpoint"));
-	_useExteraFallback = true;
-	_retryAttempted = true;
-	sendRequest();
-	return true;
 }
 
 bool RCManager::checkResponseLength() {
@@ -250,16 +203,6 @@ bool RCManager::applyResponse(const QByteArray &response) {
 
 	initialized = true;
 
-	if (!_useExteraFallback) {
-		// A successful primary-endpoint response means it has recovered;
-		// stop skipping it on future cold starts.
-		ClearFallbackMarker();
-	} else if (_retryAttempted) {
-		// The fallback works while the primary does not. When both fail it is
-		// most likely the network, so the primary is not to blame.
-		WriteFallbackMarker();
-	}
-
 	LOG(("RCManager: Loaded %1 developers, %2 official channels"
 	).arg(_developers.size()).arg(_officialChannels.size()));
 
@@ -270,11 +213,6 @@ void RCManager::gotFailure(QNetworkReply::NetworkError e) {
 	LOG(("RCManager: Error %1").arg(e));
 	_response.clear();
 	_responseTooLarge = false;
-	if (tryRetryWithExteraFallback()) {
-		LOG(("RCManager: retrying request with extera fallback endpoint"));
-		return;
-	}
-	LOG(("RCManager: no retry left for failed request"));
 	if (const auto reply = base::take(_reply)) {
 		reply->deleteLater();
 	}

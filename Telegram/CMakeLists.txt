@@ -26,8 +26,11 @@ add_subdirectory(codegen)
 add_subdirectory(lib_icu)
 # AyuGram filters
 
+# ggml refuses to build for ARM with MSVC, so the Windows ARM64 build
+# goes without local transcription, the sources are guarded by HAVE_WHISPER.
 set(ayu_whisper_dir "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/whisper.cpp")
-if (EXISTS "${ayu_whisper_dir}/CMakeLists.txt"
+if (NOT (MSVC AND build_winarm)
+    AND EXISTS "${ayu_whisper_dir}/CMakeLists.txt"
     AND EXISTS "${ayu_whisper_dir}/include/whisper.h")
     block(SCOPE_FOR VARIABLES)
         set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
@@ -44,6 +47,10 @@ if (EXISTS "${ayu_whisper_dir}/CMakeLists.txt"
         set(GGML_METAL OFF)
         set(GGML_CCACHE OFF)
         set(GGML_NATIVE OFF)
+        if (MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+            # The BMI2 code uses _pdep_u64, which x86 does not have.
+            set(GGML_BMI2 OFF)
+        endif()
         add_subdirectory(ThirdParty/whisper.cpp whisper_build)
         if (NOT TARGET whisper)
             message(FATAL_ERROR
@@ -321,6 +328,8 @@ set(ayugram_files
         ayu/features/translator/ayu_translate_provider.h
         ayu/features/translator/html_parser.cpp
         ayu/features/translator/html_parser.h
+        ayu/features/translator/tagged_html.cpp
+        ayu/features/translator/tagged_html.h
         ayu/features/translator/implementations/google.cpp
         ayu/features/translator/implementations/google.h
         ayu/features/translator/implementations/microsoft.cpp
@@ -3558,6 +3567,9 @@ if (MSVC)
         /IGNORE:4199
         /DELAYLOAD:icu.dll
     )
+    # Qt Network needs dnsapi, WindowsApp.lib has only a part of it.
+    target_link_libraries(Telegram PRIVATE dnsapi)
+    target_link_options(Telegram PRIVATE /DELAYLOAD:dnsapi.dll)
     if (DESKTOP_APP_WIN7_PROBE)
         # Probe ordinary imports while keeping the optional Win8+ API sets delayed.
         target_link_options(Telegram

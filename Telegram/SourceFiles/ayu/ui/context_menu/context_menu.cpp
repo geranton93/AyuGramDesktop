@@ -14,6 +14,7 @@
 #include "ayu/ayu_state.h"
 #include "ayu/ayu_worker.h"
 #include "ayu/data/messages_storage.h"
+#include "ayu/features/filters/filter_regex.h"
 #include "ayu/features/filters/filters_controller.h"
 #include "ayu/features/forward/ayu_forward.h"
 #include "ayu/features/forward/ayu_forward_rich.h"
@@ -1114,7 +1115,8 @@ void AddCreateFilterAction(not_null<Ui::PopupMenu*> menu,
 		tr::ayu_RegexFilterQuickAdd(tr::now),
 		crl::guard(controller, [=] {
 			RegexFilter filter;
-			filter.text = selectedText.toStdString();
+			filter.text = FiltersController::EscapePattern(
+				selectedText.toStdString());
 			filter.enabled = true;
 			filter.caseInsensitive = true;
 			filter.reversed = false;

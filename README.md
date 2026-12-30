@@ -40,27 +40,18 @@ And many more. Check out our [Documentation](https://docs.ayugram.one/desktop/).
 The canonical binaries for this fork are published in the [latest stable fork release](https://github.com/geranton93/AyuGramDesktop/releases/latest).
 Use the [full releases list](https://github.com/geranton93/AyuGramDesktop/releases) when you intentionally want to test a beta or pre-release.
 The fork-specific updater trusts only releases from `geranton93/AyuGramDesktop`.
-If a platform asset is not present in the latest release yet, use that platform's build guide below instead of substituting an upstream package.
+
+| Platform | Published build |
+| --- | --- |
+| macOS 12 or newer, Apple Silicon | Yes |
+| macOS, Intel | Not yet, [build it yourself](docs/building-mac.md) |
+| Windows x64, x86, ARM64 | Not yet, [build it yourself](docs/building-win.md) |
+| Linux x64 | Not yet, [build it yourself](docs/building-linux.md) or use a community package below |
 
 ### Windows
 
-#### Recommended: signed fork release
-
-Download the installer for your architecture from the [latest stable fork release](https://github.com/geranton93/AyuGramDesktop/releases/latest).
-The x64 installer is the right choice for most Windows PCs; use the ARM64 installer on Windows for ARM and the x86 installer only
-for legacy 32-bit Windows. Portable ZIP archives are also available when a release publishes them.
-
-With the [GitHub CLI](https://cli.github.com/), the current x64 installer can be downloaded with:
-
-```powershell
-gh release download --repo geranton93/AyuGramDesktop --pattern 'td-setup-win-x64-*.exe' --dir "$env:USERPROFILE\Downloads"
-```
-
-Run the downloaded installer manually. For a portable installation, download the matching `td-portable-win-*.zip`, extract it,
-and launch `AyuGram.exe`.
-
-Winget and Scoop packages are community-maintained and are not published by this fork. They may install a different AyuGram build,
-so use the fork's Releases when you need the fork-specific updater.
+There is no published Windows build of this fork yet. Winget and Scoop packages are community-maintained, they install
+a different AyuGram build without the changes and the updater of this fork.
 
 #### Self-built
 
@@ -69,44 +60,37 @@ build by yourself.
 
 ### macOS
 
-#### Recommended: signed fork release
+#### Fork release
 
-Download the `.dmg` for your architecture from the [latest stable fork release](https://github.com/geranton93/AyuGramDesktop/releases/latest),
-open it, and drag AyuGram to `Applications`. Choose the Apple Silicon package on an arm64 Mac and the Intel package on an x86_64 Mac.
+Download the `.dmg` from the [latest stable fork release](https://github.com/geranton93/AyuGramDesktop/releases/latest),
+open it, and drag AyuGram to `Applications`. The published build is for Apple Silicon and macOS 12 or newer.
 
-With the [GitHub CLI](https://cli.github.com/), macOS packages can be downloaded with:
+With the [GitHub CLI](https://cli.github.com/), it can be downloaded with:
 
 ```bash
 gh release download --repo geranton93/AyuGramDesktop --pattern '*.dmg' --dir "$HOME/Downloads"
 open "$HOME/Downloads"/*.dmg
 ```
 
-The Homebrew cask is community-maintained and is not published by this fork. Use the signed DMG from the fork's Releases for the
-fork-specific updater.
+The build is not signed with an Apple Developer ID and not notarized, so macOS blocks it on first launch.
+To allow it, try to open AyuGram once, then press "Open Anyway" in System Settings, Privacy & Security.
+The checksums are published next to the build in the release.
+
+The Homebrew cask is community-maintained and is not published by this fork.
+
+#### Self-built
 
 Follow the [macOS build guide](https://github.com/geranton93/AyuGramDesktop/blob/dev/docs/building-mac.md) to build from source.
 
 ### Linux x64
 
-#### Fork release
-
-When a release contains the Linux x64 archive, download and extract it with the [GitHub CLI](https://cli.github.com/):
-
-```bash
-mkdir -p "$HOME/Downloads" "$HOME/.local/opt/ayugram"
-gh release download --repo geranton93/AyuGramDesktop --pattern 'td-setup-linux-x64-*.tar.xz' --dir "$HOME/Downloads"
-tar -xJf "$HOME"/Downloads/td-setup-linux-x64-*.tar.xz -C "$HOME/.local/opt/ayugram"
-cd "$HOME/.local/opt/ayugram/AyuGram"
-./AyuGram
-```
-
-If the matching asset is not present yet, use the [Linux build guide](https://github.com/geranton93/AyuGramDesktop/blob/dev/docs/building-linux.md)
+There is no published Linux build of this fork yet. Use the [Linux build guide](https://github.com/geranton93/AyuGramDesktop/blob/dev/docs/building-linux.md)
 or one of the community packages below.
 
 ### Arch Linux
 
 The following Linux packages are community-maintained. They are convenient installation options, but they are not controlled by this
-fork and may not use the fork-specific updater. For the canonical fork build, use the Linux archive from Releases or build from source.
+fork and may not use the fork-specific updater. For the fork itself, build from source.
 
 #### From source (recommended)
 

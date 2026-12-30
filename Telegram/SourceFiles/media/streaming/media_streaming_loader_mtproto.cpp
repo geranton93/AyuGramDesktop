@@ -247,9 +247,9 @@ void LoaderMtproto::checkStats() {
 				int64(64 * 1024 * 1024))),
 			.unreliable = (received < 3 * Storage::kDownloadPartSize),
 			.latencyMs = int(std::clamp(
-				latencyCount ? latency / latencyCount : crl::time(0),
-				crl::time(0),
-				crl::time(30 * 1000))),
+				int64(latencyCount ? (latency / latencyCount) : 0),
+				int64(0),
+				int64(30 * 1000))),
 		});
 	}
 }

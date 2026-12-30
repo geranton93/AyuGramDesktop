@@ -77,6 +77,18 @@ int main() {
 	Require(cache.size() == 0);
 	Require(!cache.hasFiltered(alice, &other));
 
+	// Repeated passes over a long loaded chat must not evict their own results.
+	auto loaded = MessageCache();
+	auto loadedOwner = base::has_weak_ptr();
+	for (auto id = 0; id != 5000; ++id) {
+		loaded.put(alice, &loadedOwner, id, false);
+	}
+	for (auto pass = 0; pass != 2; ++pass) {
+		for (auto id = 0; id != 5000; ++id) {
+			Require(loaded.lookup(alice, &loadedOwner, id) == false);
+		}
+	}
+
 	auto evicted = MessageCache();
 	auto previousOwner = std::make_unique<base::has_weak_ptr>();
 	evicted.put(alice, previousOwner.get(), 7, true);

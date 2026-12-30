@@ -19,6 +19,11 @@
 #include <QtCore/QTimer>
 
 namespace Ayu::Translator {
+namespace {
+
+constexpr auto kMaxFailedInRow = 3;
+
+} // namespace
 
 std::vector<QString> desktopUserAgents = {
 	// zen
@@ -158,16 +163,19 @@ void MultiThreadTranslator::startTranslation(const StartTranslationArgs &args) {
 		std::vector<TextWithEntities> inputs;
 		QString from;
 		QString to;
+		CallbackOne onOne;
 		CallbackSuccess onSuccess;
 		CallbackFail onFail;
 
-		std::vector<TextWithEntities> results;
+		std::vector<std::optional<TextWithEntities>> results;
 		std::vector<QPointer<QNetworkReply>> replies;
 		std::vector<int> retryCount;
 		std::vector<QPointer<QTimer>> retryTimers;
 		int total = 0;
 		int nextIndex = 0;
 		int inProgress = 0;
+		int failedInRow = 0;
+		bool succeeded = false;
 		bool finished = false;
 
 		std::function<void()> pump;
@@ -193,6 +201,7 @@ void MultiThreadTranslator::startTranslation(const StartTranslationArgs &args) {
 	state->inputs = texts;
 	state->from = fromLang;
 	state->to = toLang;
+	state->onOne = args.onOne;
 	state->onSuccess = args.onSuccess;
 	state->onFail = args.onFail;
 	state->total = static_cast<int>(texts.size());
@@ -229,10 +238,29 @@ void MultiThreadTranslator::startTranslation(const StartTranslationArgs &args) {
 		if (state->onSuccess) state->onSuccess(state->results);
 	};
 
+	// The last use of one of the concurrent slots for this text.
+	auto finishOne = [weakState, finishSuccess, finishFail]() mutable
+	{
+		const auto state = weakState.lock();
+		if (!state || state->finished) {
+			return;
+		}
+		state->inProgress--;
+		if (state->nextIndex >= state->total && state->inProgress == 0) {
+			if (state->succeeded) {
+				finishSuccess();
+			} else {
+				finishFail();
+			}
+		} else if (state->pump) {
+			state->pump();
+		}
+	};
+
 	state->tryTranslateIndex = [
 		weakState,
 		finishFail,
-		finishSuccess,
+		finishOne,
 		maxRetries,
 		baseWaitTime
 	](int i) mutable
@@ -249,22 +277,18 @@ void MultiThreadTranslator::startTranslation(const StartTranslationArgs &args) {
 		singleArgs.parsedData.text = state->inputs[i];
 		singleArgs.parsedData.fromLang = state->from;
 		singleArgs.parsedData.toLang = state->to;
-		singleArgs.onSuccess = [state, attemptCompleted, i, finishSuccess](const TextWithEntities &translated) mutable
+		singleArgs.onSuccess = [state, attemptCompleted, i, finishOne](const TextWithEntities &translated) mutable
 		{
 			if (state->finished || *attemptCompleted) return;
 			*attemptCompleted = true;
 			state->results[i] = translated;
 			state->replies[i] = nullptr;
-			state->inProgress--;
-			if (state->nextIndex >= state->total && state->inProgress == 0) {
-				finishSuccess();
-				return;
-			}
-			if (!state->finished && state->pump) {
-				state->pump();
-			}
+			state->succeeded = true;
+			state->failedInRow = 0;
+			if (state->onOne) state->onOne(i, translated);
+			finishOne();
 		};
-		singleArgs.onFail = [state, attemptCompleted, i, finishFail, maxRetries, baseWaitTime]() mutable
+		singleArgs.onFail = [state, attemptCompleted, i, finishFail, finishOne, maxRetries, baseWaitTime]() mutable
 		{
 			if (state->finished || *attemptCompleted) return;
 			*attemptCompleted = true;
@@ -273,7 +297,14 @@ void MultiThreadTranslator::startTranslation(const StartTranslationArgs &args) {
 			state->retryCount[i]++;
 
 			if (state->retryCount[i] >= maxRetries) {
-				finishFail();
+				// One bad text should not lose the rest, but when several fail
+				// in a row the service is down and there is no use to go on.
+				state->failedInRow++;
+				if (state->failedInRow < kMaxFailedInRow) {
+					finishOne();
+				} else {
+					finishFail();
+				}
 				return;
 			}
 

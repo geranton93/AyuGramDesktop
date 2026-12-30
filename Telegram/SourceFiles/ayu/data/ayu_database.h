@@ -22,6 +22,10 @@ namespace AyuDatabase {
 
 void initialize();
 
+// Checks the file on a background thread. If it is damaged the next launch
+// repairs it, and the callback is called on the main thread.
+void checkForDamage(Fn<void()> damaged);
+
 void addEditedMessage(const EditedMessage &message);
 std::vector<EditedMessage> getEditedMessages(ID accountId, ID userId, ID dialogId, ID messageId, ID minId, ID maxId, int totalLimit);
 bool hasRevisions(ID accountId, ID userId, ID dialogId, ID messageId);
@@ -58,7 +62,5 @@ void deleteAllExclusions();
 
 bool hasFilters();
 bool hasPerDialogFilters();
-
-void moveCurrentDatabase();
 
 }

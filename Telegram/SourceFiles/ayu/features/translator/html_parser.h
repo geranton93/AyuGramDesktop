@@ -15,4 +15,11 @@ namespace Ayu::Translator::Html {
 [[nodiscard]] QString entitiesToHtml(const TextWithEntities &text);
 [[nodiscard]] TextWithEntities htmlToEntities(const QString &text);
 
+// Keep formatting, custom links and custom emoji through the tags. Only for
+// the services that translate HTML properly.
+[[nodiscard]] QString toTaggedHtml(const TextWithEntities &text);
+[[nodiscard]] TextWithEntities fromTaggedHtml(
+	const QString &html,
+	const TextWithEntities &source);
+
 }

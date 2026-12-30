@@ -927,7 +927,7 @@ void Histories::sendReadRequests() {
 			sendReadRequest(history, state);
 		}
 	}
-	for (const auto history : blocked) {
+	for (const auto &history : blocked) {
 		checkEmptyState(history);
 	}
 	scheduleReadRequests();
