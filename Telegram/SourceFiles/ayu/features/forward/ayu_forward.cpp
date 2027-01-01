@@ -873,6 +873,7 @@ bool forwardMessages(
 		message.action.options.suggest = {};
 		message.action.options.effectId = 0;
 		message.action.replaceMediaOf = 0;
+		message.action.fromOutsideChat = true;
 
 		if (options != Data::ForwardOptions::NoNamesAndCaptions) {
 			message.textWithTags = extractedText;

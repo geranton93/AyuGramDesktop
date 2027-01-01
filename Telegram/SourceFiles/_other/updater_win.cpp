@@ -5,9 +5,9 @@ the official desktop application for the Telegram messaging service.
 For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
-#include "updater.h"
-
 #include "base/platform/win/base_windows_safe_library.h"
+#include "platform/win/command_line_win.h"
+#include "updater.h"
 
 #include <exdisp.h>
 #include <servprov.h>
@@ -440,7 +440,7 @@ void updateRegistry() {
 		writeLog(L"Updating registry..");
 		versionStr[versionLen / 2] = 0;
 		HKEY rkey;
-		LSTATUS status = RegOpenKeyEx(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{53F49750-6209-4FBF-9CA8-7A333C87D1ED}_is1", 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &rkey);
+		LSTATUS status = RegOpenKeyEx(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{53F49750-6209-4FBF-9CA8-7A333C87D666}_is1", 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &rkey);
 		if (status == ERROR_SUCCESS) {
 			writeLog(L"Checking registry install location..");
 			static const int bufSize = 4096;
@@ -467,16 +467,16 @@ void updateRegistry() {
 								SYSTEMTIME stLocalTime;
 								GetLocalTime(&stLocalTime);
 								RegSetValueEx(rkey, L"DisplayVersion", 0, REG_SZ, (const BYTE*)versionStr, ((versionLen / 2) + 1) * sizeof(WCHAR));
-								wsprintf(nameStr, L"Telegram Desktop");
+								wsprintf(nameStr, L"AyuGram Desktop");
 								RegSetValueEx(rkey, L"DisplayName", 0, REG_SZ, (const BYTE*)nameStr, (wcslen(nameStr) + 1) * sizeof(WCHAR));
-								wsprintf(publisherStr, L"Telegram FZ-LLC");
+								wsprintf(publisherStr, L"Radolyn Labs");
 								RegSetValueEx(rkey, L"Publisher", 0, REG_SZ, (const BYTE*)publisherStr, (wcslen(publisherStr) + 1) * sizeof(WCHAR));
-								wsprintf(icongroupStr, L"Telegram Desktop");
+								wsprintf(icongroupStr, L"AyuGram Desktop");
 								RegSetValueEx(rkey, L"Inno Setup: Icon Group", 0, REG_SZ, (const BYTE*)icongroupStr, (wcslen(icongroupStr) + 1) * sizeof(WCHAR));
 								wsprintf(dateStr, L"%04d%02d%02d", stLocalTime.wYear, stLocalTime.wMonth, stLocalTime.wDay);
 								RegSetValueEx(rkey, L"InstallDate", 0, REG_SZ, (const BYTE*)dateStr, (wcslen(dateStr) + 1) * sizeof(WCHAR));
 
-								const WCHAR *appURL = L"https://desktop.telegram.org";
+								const WCHAR *appURL = L"https://github.com/AyuGram";
 								RegSetValueEx(rkey, L"HelpLink", 0, REG_SZ, (const BYTE*)appURL, (wcslen(appURL) + 1) * sizeof(WCHAR));
 								RegSetValueEx(rkey, L"URLInfoAbout", 0, REG_SZ, (const BYTE*)appURL, (wcslen(appURL) + 1) * sizeof(WCHAR));
 								RegSetValueEx(rkey, L"URLUpdateInfo", 0, REG_SZ, (const BYTE*)appURL, (wcslen(appURL) + 1) * sizeof(WCHAR));
@@ -683,8 +683,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE prevInstance, LPWSTR cmdPara
 		args,
 		&LocalFree);
 	if (args) {
-		for (int i = 1; i < argsCount; ++i) {
-			writeLog(std::wstring(L"Argument: ") + args[i]);
+		for (auto i = 1; i < argsCount; ++i) {
 			if (equal(args[i], L"-update")) {
 				needupdate = true;
 			} else if (equal(args[i], L"-finishprocess")) {
@@ -697,8 +696,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE prevInstance, LPWSTR cmdPara
 						processCreated)) {
 					processArgumentsValid = false;
 				} else {
-					writeLog(std::wstring(L"Argument: ") + args[++i]);
-					writeLog(std::wstring(L"Argument: ") + args[++i]);
+					i += 2;
 				}
 			} else if (equal(args[i], L"-autostart")) {
 				autostart = true;
@@ -710,7 +708,6 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE prevInstance, LPWSTR cmdPara
 			} else if (equal(args[i], L"-startintray")) {
 				startintray = true;
 			} else if (equal(args[i], L"-writeprotected") && ++i < argsCount) {
-				writeLog(std::wstring(L"Argument: ") + args[i]);
 				writeprotected = true;
 				updateTo = args[i];
 				for (int j = 0, l = updateTo.size(); j < l; ++j) {
@@ -719,13 +716,10 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE prevInstance, LPWSTR cmdPara
 					}
 				}
 			} else if (equal(args[i], L"-workdir") && ++i < argsCount) {
-				writeLog(std::wstring(L"Argument: ") + args[i]);
 				customWorkingDir = args[i];
 			} else if (equal(args[i], L"-key") && ++i < argsCount) {
-				writeLog(std::wstring(L"Argument: ") + args[i]);
 				customKeyFile = args[i];
 			} else if (equal(args[i], L"-exename") && ++i < argsCount) {
-				writeLog(std::wstring(L"Argument: ") + args[i]);
 				exeName = args[i];
 				for (int j = 0, l = exeName.size(); j < l; ++j) {
 					if (exeName[j] == L'/' || exeName[j] == L'\\') {
@@ -793,12 +787,12 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE prevInstance, LPWSTR cmdPara
 	if (debug) targs += L" -debug";
 	if (startintray) targs += L" -startintray";
 	if (!customWorkingDir.empty()) {
-		targs += L" -workdir \"" + customWorkingDir + L"\"";
+		targs += L" -workdir " + Platform::QuotedArgument(customWorkingDir);
 	}
 	if (!customKeyFile.empty()) {
-		targs += L" -key \"" + customKeyFile + L"\"";
+		targs += (customKeyFile.front() == L'-') ? L" -key=" : L" -key ";
+		targs += Platform::QuotedArgument(customKeyFile);
 	}
-	writeLog(L"Result arguments: " + targs);
 
 	bool executed = justupdate;
 	if (justupdate) {

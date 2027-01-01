@@ -672,7 +672,7 @@ bool sendRichMessageSync(const base::weak_ptr<Main::Session> &session,
 		sending.options.scheduleRepeatPeriod = 0;
 		sending.options.suggest = {};
 		sending.options.effectId = 0;
-		StripEphemeralReply(current, sending.replyTo);
+		StripEphemeralReply(sending);
 		applyGhostScheduling(current, sending.options);
 
 		const auto peer = current->data().peer(peerId);

@@ -1470,7 +1470,7 @@ void InnerWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 				},
 				&st::menuIconCopy);
 			const auto selected = getSelectedText().rich;
-			if (!Ui::SkipTranslate(selected)) {
+			if (!Ui::SkipTranslate(&session(), selected)) {
 				_menu->addAction(tr::lng_context_translate_selected(tr::now), [=] {
 					_controller->show(Box(Ui::TranslateBox, _peer, MsgId(), selected, false));
 				}, &st::menuIconTranslate);
@@ -1503,7 +1503,7 @@ void InnerWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 									 },
 									 &st::menuIconCopy);
 					const auto text = item->originalText();
-					if (!text.empty() && !Ui::SkipTranslate(text)) {
+					if (!text.empty() && !Ui::SkipTranslate(&session(), text)) {
 						_menu->addAction(tr::lng_context_translate(tr::now), [=] {
 							_controller->show(Box(Ui::TranslateBox, _peer, MsgId(), text, false));
 						}, &st::menuIconTranslate);
@@ -2003,7 +2003,7 @@ void InnerWidget::forwardItemsTo(
 	for (const auto &thread : threads) {
 		session().api().forwardMessages(
 			Data::ResolvedForwardDraft{ .items = items },
-			Api::SendAction(thread, options));
+			Api::SendAction::FromOutsideChat(thread, options));
 	}
 	_controller->showToast(tr::lng_share_done(tr::now));
 }

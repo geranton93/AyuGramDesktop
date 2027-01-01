@@ -879,6 +879,7 @@ void AddRepeatMessageAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item, Hi
 				action.replyTo.monoforumPeerId = currentItem->sublistPeerId();
 			}
 			action.clearDraft = false;
+			action.fromOutsideChat = true;
 			const auto targetHistory = base::make_weak(action.history);
 			const auto sourceSession = base::make_weak(session);
 

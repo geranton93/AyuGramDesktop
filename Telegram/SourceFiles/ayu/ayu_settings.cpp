@@ -13,6 +13,7 @@
 #include "ayu/features/streamer_mode/streamer_mode.h"
 #include "ayu/ui/ayu_logo.h"
 #include "core/application.h"
+#include "core/launcher.h"
 #include "data/data_peer.h"
 #include "data/data_peer_id.h"
 #include "data/data_user.h"
@@ -612,7 +613,7 @@ void AyuSettings::load() {
 		QFile::copy(path, backup);
 	}
 
-	if (cGhost()) {
+	if (Core::Launcher::Instance().launchRequest().options.ghost) {
 		auto &ghost = AyuSettings::ghost();
 		ghost._sendReadMessages = false;
 		ghost._sendReadStories = false;

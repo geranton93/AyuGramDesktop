@@ -312,7 +312,8 @@ void AppendUint32(std::vector<char> &result, std::uint32_t value) {
 			MTP_int(videoHeight),
 			MTPint(),
 			MTP_double(startTs / 1000.),
-			MTPstring()));
+			MTPstring(), // video_codec
+			MTPVideoMessageDisplayMetadata()));
 	};
 	if (width && height) {
 		if (document->hasDuration()

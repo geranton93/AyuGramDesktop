@@ -8,6 +8,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "base/timer.h"
+#include "data/data_paid_send.h"
+#include "data/data_pending_messages.h"
 #include "data/data_unsent_read_generation.h"
 #include "data/data_unsent_read_till.h"
 
@@ -92,6 +94,7 @@ public:
 	void requestFakeChatListMessage(not_null<History*> history);
 
 	void requestGroupAround(not_null<HistoryItem*> item);
+	void loadGroup(not_null<HistoryItem*> item, Fn<void()> done);
 
 	void deleteMessages(
 		not_null<History*> history,
@@ -104,11 +107,15 @@ public:
 		bool justClear,
 		bool revoke);
 
-	void deleteMessagesByDates(
-		not_null<History*> history,
-		QDate firstDayToDelete,
-		QDate lastDayToDelete,
-		bool revoke);
+	[[nodiscard]] PaidSend *collectingPaidSend(PeerId peerId) const;
+	void commitPendingPaidSend(PeerId peerId);
+	void collectPaidSend(std::shared_ptr<PaidSend> batch, Fn<void()> prepare);
+	void finishPaidSend(std::shared_ptr<PaidSend> batch, bool commit);
+	[[nodiscard]] bool inPaidSendBatch(FullMsgId id) const;
+
+	[[nodiscard]] PendingMessages &pendingMessages() {
+		return _pendingMessages;
+	}
 	void deleteMessagesByDates(
 		not_null<History*> history,
 		TimeId minDate,
@@ -247,6 +254,9 @@ private:
 	void postponeRequestDialogEntries();
 
 	void sendDialogRequests();
+	int sendGroupAroundRequest(
+		not_null<HistoryItem*> item,
+		Fn<void(const MTPmessages_Messages*)> done);
 	void reportPendingDeliveries();
 
 	[[nodiscard]] bool isCreatingTopic(
@@ -263,6 +273,9 @@ private:
 	base::flat_map<int, not_null<History*>> _historyByRequest;
 	int _requestAutoincrement = 0;
 	base::Timer _readRequestsTimer;
+	PaidSend *_collectingPaidSend = nullptr;
+	base::flat_map<PeerId, std::shared_ptr<PaidSend>> _pendingPaidSends;
+	PendingMessages _pendingMessages;
 
 	base::flat_set<not_null<Data::Folder*>> _dialogFolderRequests;
 	base::flat_map<

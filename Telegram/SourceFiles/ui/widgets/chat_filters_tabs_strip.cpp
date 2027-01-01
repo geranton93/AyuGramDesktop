@@ -451,7 +451,7 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 			wrap->toggle(false, anim::type::instant);
 			return;
 		}
-		if (list.size() <= 1 && !slider->width()) {
+		if (!session->data().chatsFilters().has() && !slider->width()) {
 			const auto first = list.front().id();
 			if (!state->lastFilterId || *state->lastFilterId != first) {
 				state->lastFilterId = first;
@@ -651,7 +651,9 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 					[=](int i) { slider->setActiveSection(i); });
 			}
 		}, state->rebuildLifetime);
-		wrap->toggle((list.size() > 1), anim::type::instant);
+		wrap->toggle(
+			session->data().chatsFilters().has(),
+			anim::type::instant);
 
 		if (state->reorder) {
 			state->reorder->start();
